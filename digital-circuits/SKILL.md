@@ -3,26 +3,26 @@ name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, Digital circuit labs, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 数字电路实验、普通导线布线和命令行验收。
 ---
 
-# Digital 电路制作与验证
+# Digital circuits
 
-## 开始前
+## Establish the design
 
-- 读题目、起始 `.dig`、子电路、程序和预期输出。交付名称、允许的元件、层级和布线形式由本次要求决定。课件有电路图或位域图时，检查图本身。
-- 明确输入输出、位宽、初值、有效电平、时钟沿、复位与使能的优先级。涉及指令时，记录位域、符号扩展、目标地址计算和寄存器写入条件。缺失细节可从原电路、讲义和测试交叉核对，并说明影响结果的取舍。
-- 保留一份引脚级网表，给每个元件实例和每条信号稳定命名。检查实际引脚名称、方向、总线位宽和驱动关系。三态或双向总线需要确认预期的驱动条件。
+- Read the brief, starter `.dig` files, subcircuits, program data, and expected outputs. Take filenames, hierarchy, component restrictions, and wiring style from the current task. Inspect circuit diagrams and bit-field tables when they matter.
+- Record inputs, outputs, widths, initial values, active levels, clock edges, and reset and enable priorities. For an instruction set, include the fields, immediate extension, target address, and register write conditions. Resolve missing details against the lecture, starter circuit, and tests. State any choice that affects behavior.
+- Keep a pin-level plan with stable instance and signal names. Confirm actual pin names, directions, widths, and drivers. For tri-state or bidirectional buses, check which devices can drive each state.
 
-## 生成和编辑
+## Generate or edit
 
-- 复用已提供且适用的子电路。多文件工程保留主文件和引用的 `.dig`，按目录一起交付。用户要求普通导线时，在主电路和所有可达子电路里落实这项约束。
-- `.dig` 是 XML。先放置元件，再按 Digital 读出的实际引脚坐标连接。旋转、镜像、选择端口、不同的参数和自定义子电路都可能改变引脚位置。
-- 按信号流分区，给总线、时钟和反馈预留通道。折点和分叉用明确的线段端点表示，跨越保留独立线段。对已有电路做局部修改时，优先保留无关元件和布线，再比较修改前后的网表。
-- 对需要生成普通线段的空白布局，以及引脚导出、连线计划和仿真命令，读 [脚本和验证用法](references/workflow.md)。已有布线时，按任务需要手工修改 XML 或使用可用的 Digital MCP。
+- Reuse suitable starter subcircuits. Package a multi-file project with its main `.dig` and all referenced subcircuits. Enforce ordinary wiring in each reachable circuit when the task requires it.
+- Treat `.dig` as XML. Place components and get exact pin coordinates from Digital. Rotation, mirroring, select pins, parameters, and custom shapes can change their positions.
+- Group components along the signal flow and reserve channels for buses, clocks, and feedback. Emit wire endpoints at bends and junctions. Keep unrelated crossings independent. For a localized edit, preserve unrelated geometry and compare the resulting netlist.
+- Use the bundled commands for native inspection, routing a placed layout with no wires, and headless verification. Run them directly or through the optional MCP stdio server. Read the [workflow](references/workflow.md) or [中文操作说明](references/workflow.zh-CN.md) for the plan format and runnable examples.
 
-## 验收
+## Verify the deliverable
 
-1. 让 Digital 读回拓扑，比较预期引脚集合与实际电气网，定位漏接、断网或不同信号误并。必要时用 `CLI svg` 检查元件和导线是否容易沿线追踪。
-2. 先跑提供的原始用例，再覆盖相关的边界条件。分支至少考虑跳转与顺序执行，涉及有符号比较时，用能区分有符号和无符号结果的操作数。时序电路按规格覆盖复位、使能、边沿和回绕。
-3. 带程序 ROM 的测试可用 `program(...)` 为每个用例加载各自的机器字。保留用户提供的预期结果，核对 HEX 的字宽、字节序和地址。完整跑一次实际命令并检查退出码与用例数。
-4. 交付多文件包时，在新目录解压，从主文件复测。指出主文件入口、测试结果，以及会影响使用的限制。
+1. Read the circuit back into Digital. Compare planned pin groups to actual electrical nets to catch open pins, split nets, and unintended joins. Export SVG when placement or readability needs checking.
+2. Run the supplied tests, then cover task-specific edge cases. Check taken and not-taken branches and inputs that distinguish signed and unsigned comparisons when relevant. For sequential circuits, check reset, enable, edge timing, and wraparound.
+3. Each test can use `program(...)` to load its own machine words into program ROM. Check the HEX word width, byte order, and addresses. Preserve supplied expected outputs and check the simulator exit status and test count.
+4. For a multi-file delivery, extract into a clean directory and rerun from the main file. Report the entry file, actual test results, and any limitation that affects use.
 
-Lab 07 的回归基准是一个 `lab07_sub.dig` 加七个子电路、普通导线、14 组用例。它验证了预置 PC、四种 B 型分支和 JMP，原始 Test1–Test3 加入后仍可一次运行。这些是回归样例的数据，其他工程按自己的规格验收。
+One prior regression used `lab07_sub.dig` with seven subcircuits, ordinary wiring, and 14 tests. For a new project, use its own requirements and expected results.

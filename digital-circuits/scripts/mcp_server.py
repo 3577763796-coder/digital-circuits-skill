@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Serve the Digital circuit commands as an optional local MCP server."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+
+
+CLI = Path(__file__).with_name('digital_project.py').resolve()
+
+
+def build_server(root, jar, java, nashorn, timeout):
+    mcp = FastMCP('digital-circuits', instructions='Inspect, route, and verify local Digital .dig projects.')
+    engine = ['--jar', str(jar), '--java', java]
+    if nashorn:
+        engine.extend(['--nashorn', str(nashorn)])
+
+    def project_path(value):
+        path = (root / value).resolve()
+        if not path.is_relative_to(root):
+            raise ToolError(f'Path must stay inside the configured project root: {value}')
+        return str(path)
+
+    def run(operation, arguments):
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
+        try:
+            result = subprocess.run([sys.executable, str(CLI), operation, *arguments], cwd=root, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                    env=env, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            raise ToolError(f'Digital {operation} exceeded {timeout:g} seconds.') from error
+        except OSError as error:
+            raise ToolError(str(error)) from error
+        output = result.stdout.strip()
+        diagnostic = result.stderr.strip()
+        if result.returncode:
+            details = '\n'.join(part for part in (output, diagnostic) if part)
+            raise ToolError(f'Digital {operation} failed ({result.returncode}).\n{details}')
+        return {'output': output, 'diagnostics': diagnostic}
+
+    @mcp.tool()
+    def inspect(circuit: str, output: str) -> dict[str, str]:
+        """Read pin coordinates and electrical nets from a .dig file and write a JSON snapshot."""
+        return run('inspect', [project_path(circuit), *engine, '--out', project_path(output)])
+
+    @mcp.tool()
+    def route(layout: str, pins: str, plan: str, output: str, grid: int = 20,
+              circuit_key: str | None = None, priority: list[str] | None = None) -> dict[str, str]:
+        """Route ordinary wires for a wire-free placed .dig file, using a pin snapshot and wiring plan."""
+        args = [project_path(layout), '--pins', project_path(pins), '--plan', project_path(plan),
+                '--out', project_path(output), '--grid', str(grid)]
+        if circuit_key is not None:
+            args.extend(['--circuit-key', circuit_key])
+        for net in priority or []:
+            args.extend(['--priority', net])
+        return run('route', args)
+
+    @mcp.tool()
+    def verify(circuit: str, plan: str | None = None, tests: str | None = None, svg: str | None = None,
+               expect_tests: int | None = None, no_tunnels: bool = False,
+               local_project: bool = False) -> dict[str, str]:
+        """Run Digital tests, with optional net comparison, subcircuit checks, and SVG export."""
+        args = [project_path(circuit), *engine]
+        for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg)]:
+            if path is not None:
+                args.extend([flag, project_path(path)])
+        if expect_tests is not None:
+            args.extend(['--expect-tests', str(expect_tests)])
+        if no_tunnels:
+            args.append('--no-tunnels')
+        if local_project:
+            args.append('--local-project')
+        return run('verify', args)
+
+    return mcp
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', required=True, type=Path, help='Project directory for tool path arguments')
+    parser.add_argument('--jar', required=True, type=Path)
+    parser.add_argument('--java', default='java')
+    parser.add_argument('--nashorn', type=Path, help='Optional Java 8 Nashorn JAR')
+    parser.add_argument('--call-timeout', type=float, default=180)
+    args = parser.parse_args()
+    root = args.root.expanduser().resolve()
+    jar = args.jar.expanduser().resolve()
+    if not root.is_dir() or not jar.is_file() or args.call_timeout <= 0:
+        parser.error('Use an existing --root directory and --jar file and a positive --call-timeout.')
+    java = str(Path(args.java).expanduser().resolve()) if Path(args.java).parent != Path('.') or args.java.startswith('.') else args.java
+    nashorn = args.nashorn.expanduser().resolve() if args.nashorn else None
+    build_server(root, jar, java, nashorn, args.call_timeout).run(transport='stdio')
+
+
+if __name__ == '__main__':
+    main()

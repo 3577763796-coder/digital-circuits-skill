@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`digital-circuits` 是一个用于 [hneemann/Digital](https://github.com/hneemann/Digital) 的 Codex Skill。它适合有明确交付要求的实验和电路项目，例如只用普通导线、按功能拆分子电路、保留指定的主文件名，并通过题目给出的测试。
+`digital-circuits` 是一个用于 [hneemann/Digital](https://github.com/hneemann/Digital) 的通用 [Agent Skill](https://agentskills.io/specification)。它适合有明确交付要求的实验和电路项目，例如只用普通导线、按功能拆分子电路、保留指定的主文件名，并通过题目给出的测试。
 
 ## 能做什么
 
@@ -13,13 +13,27 @@
 
 AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、布线和验收。多文件提交包会从独立解压目录再次验证。
 
-## 安装到 Codex
+## 安装 Skill
 
-1. 克隆或下载此仓库。
-2. 把 [digital-circuits](digital-circuits/) 文件夹复制到 `$CODEX_HOME/skills`。如果没有设置 `CODEX_HOME`，用 `~/.codex/skills`。
-3. 在 Codex 聊天中直接调用。例如：
+使用 [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) 安装时，可以选择目标 Agent。
 
-   > 用 `$digital-circuits` 做一个 4 位减法器，只用普通导线。把 1 位全减器做成独立 `.dig`，并穷举验证全部 256 组输入。
+```sh
+npx skills add https://github.com/3577763796-coder/digital-circuits-skill/tree/main/digital-circuits
+```
+
+也可以手动把整个 [digital-circuits 文件夹](digital-circuits/) 复制到宿主识别的技能目录。
+
+| Agent | 技能目录 |
+| --- | --- |
+| Codex | `$CODEX_HOME/skills` 或 `~/.codex/skills` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/` |
+| [Cursor](https://cursor.com/docs/skills) | `.cursor/skills/` |
+| [Gemini CLI](https://geminicli.com/docs/cli/skills/) | `.gemini/skills/` |
+| [VS Code 中的 GitHub Copilot](https://code.visualstudio.com/docs/agent-customization/agent-skills) | `.github/skills/` |
+
+有文件访问能力的 Agent 也可以按提示直接读取 `digital-circuits/SKILL.md`。`agents/openai.yaml` 提供可选的 Codex 界面配置。
+
+> 用 `digital-circuits` 做一个 4 位减法器，只用普通导线。把 1 位全减器做成独立 `.dig`，并穷举验证全部 256 组输入。
 
 ## 直接运行验证
 
@@ -29,8 +43,21 @@ AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、�
 python digital-circuits/scripts/digital_project.py verify .\path\to\main.dig --jar .\path\to\Digital.jar --no-tunnels --svg circuit.svg
 ```
 
-原生引脚和网表检查已在 Digital v0.31 和 Java 8 Nashorn 上验证。常规仿真检查走 Digital 的命令行。接线计划格式和布线操作见 [SKILL.md](digital-circuits/SKILL.md) 和 [脚本用法](digital-circuits/references/workflow.md)。
+以 Digital v0.31 为参考版本。原生引脚和网表检查支持 JDK 11+，Java 8 可通过 Nashorn 运行。常规仿真检查走 Digital 的命令行。接线计划格式和布线操作见 [SKILL.md](digital-circuits/SKILL.md) 和 [脚本用法](digital-circuits/references/workflow.zh-CN.md)。
+
+## 可选的 MCP 服务
+
+用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `inspect`、`route` 和 `verify` 三个工具。
+
+```powershell
+python -m pip install -r digital-circuits/scripts/requirements-mcp.txt
+python digital-circuits/scripts/mcp_server.py --root C:/project --jar C:/Digital/Digital.jar
+```
+
+宿主配置示例见 [MCP 配置说明](digital-circuits/references/workflow.zh-CN.md#mcp-配置)。
 
 ## 实测案例
 
 用随附脚本重新布线的 CPU 实验包含七个子电路，236 个计划引脚连接一致，14 组 Digital 测试全部通过。键盘到屏幕实验沿用同一流程，并用单独的无界面测试脚本验证了 95 个可打印 ASCII 字符和 128×8 显存的像素输出。
+
+[与门回归测试](tests/smoke.py) 覆盖引脚读取、布线和仿真。[GitHub Actions](.github/workflows/smoke-test.yml) 在 Windows、macOS 和 Linux 上运行，覆盖 Java 8、11、21 及 MCP 工具调用。

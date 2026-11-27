@@ -2,6 +2,7 @@
 """Inspect, route and verify hneemann/Digital project files."""
 
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 import locale
@@ -18,8 +19,12 @@ from xml.etree import ElementTree as ET
 SCRIPTS = Path(__file__).resolve().parent
 
 
+def absolute_path(value):
+    return Path(value).expanduser().absolute().resolve()
+
+
 def existing_file(value):
-    path = Path(value).expanduser().resolve()
+    path = absolute_path(value)
     if not path.is_file():
         raise ValueError(f'File not found: {path}')
     return path
@@ -45,7 +50,7 @@ def write_json(path, value):
 
 
 def command(args, argv, cwd):
-    result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+    result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding=locale.getpreferredencoding(False), errors='replace', timeout=args.timeout)
     if result.stdout:
         print(result.stdout, end='' if result.stdout.endswith('\n') else '\n')
@@ -61,6 +66,17 @@ def java_bin(args):
     return str(existing_file(located or args.java))
 
 
+@lru_cache(maxsize=4)
+def java_major(java, timeout):
+    version = subprocess.run([java, '-version'], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, errors='replace', timeout=timeout)
+    output = version.stderr + version.stdout
+    match = re.search(r'\bversion\s+"(?:1\.)?(\d+)', output)
+    if version.returncode or not match:
+        raise ValueError(f'Could not determine the version of {java}: {output.strip()}')
+    return int(match[1])
+
+
 def nashorn_path(args, java):
     if args.nashorn:
         return existing_file(args.nashorn)
@@ -74,18 +90,27 @@ def nashorn_path(args, java):
 def inspect_native(args, circuit):
     java = java_bin(args)
     jar = existing_file(args.jar)
-    nashorn = nashorn_path(args, java)
+    major = java_major(java, args.timeout)
+    if args.nashorn or major == 8:
+        nashorn = nashorn_path(args, java)
+        classpath = os.pathsep.join([str(jar), str(nashorn)])
+        entry = ['jdk.nashorn.tools.Shell', str(SCRIPTS/'inspect_pins.js'), '--']
+    elif major >= 11:
+        classpath = str(jar)
+        entry = [str(SCRIPTS/'InspectPins.java')]
+    else:
+        raise ValueError('Native inspection requires Java 8 with Nashorn or a JDK 11+.')
     with TemporaryDirectory(prefix='digital-pins-') as temporary:
         output = Path(temporary)/'pins.json'
-        command(args, [java, '-Djava.awt.headless=true', '-cp', os.pathsep.join([str(jar), str(nashorn)]),
-                       'jdk.nashorn.tools.Shell', str(SCRIPTS/'inspect_pins.js'), '--', str(circuit), str(output)], circuit.parent)
+        command(args, [java, '-Djava.awt.headless=true', '-cp', classpath,
+                       *entry, str(circuit), str(output)], circuit.parent)
         return document(output)
 
 
 def inspect(args):
     circuit = existing_file(args.circuit)
     load_circuit(circuit)
-    output = Path(args.out).resolve()
+    output = absolute_path(args.out)
     if output.suffix.lower() != '.json':
         raise ValueError('Pin output must have a .json extension.')
     write_json(output, {'sha256': digest(circuit), 'elements': inspect_native(args, circuit)})
@@ -191,7 +216,7 @@ def verify(args):
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
     if args.svg:
-        svg = Path(args.svg).resolve()
+        svg = absolute_path(args.svg)
         if svg.suffix.lower() != '.svg':
             raise ValueError('The drawing output must have a .svg extension.')
         command(args, [*java, 'svg', str(main), '-svg', str(svg)], main.parent)
@@ -203,7 +228,7 @@ def route(args):
     from wire_router import route_plan
 
     circuit = existing_file(args.circuit)
-    output = Path(args.out).resolve()
+    output = absolute_path(args.out)
     if output.suffix.lower() != '.dig' or output.exists() or output.parent != circuit.parent:
         raise ValueError('Use a new .dig output in the same folder as the layout.')
     tree = load_circuit(circuit)
@@ -238,7 +263,7 @@ def parser():
         sub.add_argument('circuit')
         sub.add_argument('--jar', required=True)
         sub.add_argument('--java', default='java')
-        sub.add_argument('--nashorn', help='Path to JRE 8 lib/ext/nashorn.jar for native inspection')
+        sub.add_argument('--nashorn', help='Use the legacy Nashorn inspector with the given JAR')
         sub.add_argument('--timeout', default=30, type=float)
         sub.set_defaults(run=task)
         if task is inspect:

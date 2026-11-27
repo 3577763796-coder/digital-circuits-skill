@@ -1,8 +1,8 @@
-# Digital Circuits Skill for Codex
+# Digital Circuits Skill for AI Agents
 
 [简体中文](README.zh-CN.md)
 
-`digital-circuits` is a Codex skill for building, editing, and verifying circuits in [hneemann/Digital](https://github.com/hneemann/Digital). It is designed for assignments and projects that specify how a `.dig` circuit must be built and delivered, including ordinary wires, named main files, separate subcircuits, and supplied test cases.
+`digital-circuits` is an [Agent Skill](https://agentskills.io/specification) for building, editing, and verifying circuits in [hneemann/Digital](https://github.com/hneemann/Digital). It supports projects that specify how a `.dig` circuit must be built and delivered, including ordinary wires, named main files, separate subcircuits, and supplied test cases.
 
 ## What it does
 
@@ -13,13 +13,27 @@
 
 The skill guides design decisions such as module boundaries and component placement. The scripts handle pin inspection, routing, and verification. The workflow also calls for reopening a multi-file submission from a clean extraction directory.
 
-## Install in Codex
+## Install the skill
 
-1. Clone or download this repository.
-2. Copy the [digital-circuits](digital-circuits/) folder into `$CODEX_HOME/skills`, or `~/.codex/skills` when `CODEX_HOME` is unset.
-3. In a Codex chat, ask for the skill by name. For example:
+Use the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) and select your agent during installation.
 
-   > Use `$digital-circuits` to build a 4-bit subtractor with ordinary wires. Give the 1-bit full subtractor its own `.dig` file and exhaustively test all 256 input pairs.
+```sh
+npx skills add https://github.com/3577763796-coder/digital-circuits-skill/tree/main/digital-circuits
+```
+
+For a manual install, copy the [digital-circuits folder](digital-circuits/) into a skills directory your agent reads.
+
+| Agent | Skills directory |
+| --- | --- |
+| Codex | `$CODEX_HOME/skills` or `~/.codex/skills` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/` |
+| [Cursor](https://cursor.com/docs/skills) | `.cursor/skills/` |
+| [Gemini CLI](https://geminicli.com/docs/cli/skills/) | `.gemini/skills/` |
+| [GitHub Copilot in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills) | `.github/skills/` |
+
+Agents with file access can also read `digital-circuits/SKILL.md` directly. `agents/openai.yaml` supplies optional Codex UI metadata.
+
+> Use the `digital-circuits` skill to build a 4-bit subtractor with ordinary wires. Give the 1-bit full subtractor its own `.dig` file and exhaustively test all 256 input pairs.
 
 ## Run verification directly
 
@@ -30,8 +44,21 @@ python digital-circuits/scripts/digital_project.py verify path/to/main.dig \
   --jar path/to/Digital.jar --no-tunnels --svg circuit.svg
 ```
 
-The native pin and net inspector has been tested with Digital v0.31 and Java 8 Nashorn. Standard simulation checks use Digital’s CLI. See the [skill entry point](digital-circuits/SKILL.md) and [workflow reference](digital-circuits/references/workflow.md) for the wiring-plan format and routing commands.
+Digital v0.31 is the reference version. Native pin and net inspection uses JDK 11+ source-file mode or Java 8 Nashorn. Standard simulation checks use Digital’s CLI. See the [skill entry point](digital-circuits/SKILL.md) and [workflow reference](digital-circuits/references/workflow.md) for the wiring-plan format and routing commands.
+
+## Optional MCP tools
+
+With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `inspect`, `route`, and `verify`.
+
+```sh
+python -m pip install -r digital-circuits/scripts/requirements-mcp.txt
+python digital-circuits/scripts/mcp_server.py --root /path/to/project --jar /path/to/Digital.jar
+```
+
+See the [MCP setup example](digital-circuits/references/workflow.md#optional-mcp-server) for host configuration.
 
 ## Validation
 
 The included scripts rebuilt the ordinary-wire version of a CPU lab with seven subcircuits, verified 236 planned pin connections, and passed all 14 Digital tests. The same workflow was used on a keyboard-to-display lab, with an additional headless harness that checked all 95 printable ASCII glyphs and compared the 128×8 framebuffer pixel by pixel.
+
+The [smoke test](tests/smoke.py) builds the same AND gate through the CLI and optional MCP interface. The [GitHub Actions matrix](.github/workflows/smoke-test.yml) covers Windows, macOS, and Linux plus Java 8, 11, and 21.
