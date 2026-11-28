@@ -50,3 +50,5 @@ jobs:
         run: python -m pip install -r digital-circuits/scripts/requirements-mcp.txt
       - name: Inspect, route and verify the same AND circuit
         run: python tests/smoke.py --jar Digital.jar ${{ matrix.mcp && '--mcp' || '' }}
+      - name: Verify a hierarchical write pointer and injected faults
+        run: python tests/complex.py --jar Digital.jar

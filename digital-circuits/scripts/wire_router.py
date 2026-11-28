@@ -1,6 +1,6 @@
 """Orthogonal wiring for a placed Digital circuit with an empty wire list."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from heapq import heappop, heappush
 from itertools import count
 
@@ -30,9 +30,58 @@ class Unroutable(ValueError):
         self.net = net
 
 
+class RouteGuides:
+    def __init__(self, spec, records, nets, grid):
+        if not isinstance(spec, dict) or set(spec) - {'zones', 'channels'}:
+            raise ValueError('Routing guides accept zones and channels.')
+        self.zones = {}
+        zones = spec.get('zones', {})
+        if not isinstance(zones, dict):
+            raise ValueError('zones must map zone names to element indices.')
+        for zone, indices in zones.items():
+            if not zone.strip() or not isinstance(indices, list) or not indices:
+                raise ValueError(f'Expected element indices for zone {zone!r}.')
+            for i in indices:
+                if type(i) is not int or not 0 <= i < len(records) or i in self.zones:
+                    raise ValueError(f'Invalid or repeated element {i!r} in zone {zone}.')
+                self.zones[i] = zone
+        self.channels = []
+        self.ends = []
+        channels = spec.get('channels', [])
+        if not isinstance(channels, list):
+            raise ValueError('channels must be an array.')
+        for ch in channels:
+            if not isinstance(ch, dict) or set(ch) != {'net', 'axis', 'at', 'from', 'to'}:
+                raise ValueError('Each channel needs net, axis, at, from, and to.')
+            axis, net = ch['axis'], ch['net']
+            if axis not in ('horizontal', 'vertical') or not isinstance(net, str) or net not in nets:
+                raise ValueError(f'Invalid channel axis or net: {ch}.')
+            values = [ch[k] for k in ('at', 'from', 'to')]
+            if any(type(v) is not int or v % grid for v in values) or values[1] >= values[2]:
+                raise ValueError(f'Channel coordinates must be on the grid with from < to: {ch}.')
+            at, start, stop = (v // grid for v in values)
+            along = 0 if axis == 'horizontal' else 1
+            self.channels.append((net, along, at, start, stop))
+            self.ends.extend((v, at) if along == 0 else (at, v) for v in (start, stop))
+
+    def cost(self, net, point, direction):
+        own = []
+        other_lane = False
+        for owner, along, at, start, stop in self.channels:
+            if not direction[along] or not start <= min(point[along], point[along] + direction[along]) < stop:
+                continue
+            on_lane = point[1 - along] == at
+            if net == owner:
+                own.append(on_lane)
+            elif on_lane:
+                other_lane = True
+        return (4 if own and not any(own) else 0) + (8 if other_lane else 0)
+
+
 class Router:
-    def __init__(self, records, terminals, grid):
+    def __init__(self, records, terminals, grid, guides):
         self.grid = grid
+        self.guides = guides
         self.occupied = defaultdict(dict)
         self.graphs = defaultdict(lambda: defaultdict(set))
         self.groups = defaultdict(list)
@@ -46,7 +95,7 @@ class Router:
                     self.blocks.add((x, y))
         for plan, record, pin, reference in terminals:
             self.reserve(plan, record, pin, reference)
-        xs, ys = zip(*(self.blocks | self.pins | self.occupied.keys()))
+        xs, ys = zip(*(self.blocks | self.pins | self.occupied.keys() | set(guides.ends)))
         self.area = min(xs) - 7, max(xs) + 8, min(ys) - 7, max(ys) + 8
 
     def cell(self, point):
@@ -134,6 +183,8 @@ class Router:
                     continue
                 candidate = following, direction
                 new_cost = cost + 1 + penalty + 5 * (direction != heading)
+                if self.guides.channels:
+                    new_cost += self.guides.cost(net, point, direction)
                 if new_cost < best.get(candidate, float('inf')):
                     best[candidate] = new_cost
                     parent[candidate] = state
@@ -183,20 +234,54 @@ class Router:
         crossings = sum(len(nets) > 1 for nets in self.occupied.values())
         return result, crossings, bends, sum(distance(a, b) for a, b in result)
 
+    def report(self, terminals):
+        details = defaultdict(list)
+        for port, _, pin, reference in terminals:
+            details[port['net']].append((self.cell(pin['pos']), reference, self.guides.zones.get(port['element'])))
+        nets = {}
+        for net, graph in self.graphs.items():
+            origin = next((p for p, _, output in self.groups[net] if output), self.groups[net][0][0])
+            # Grid edges have equal length. Measure the actual shortest routed path to each pin.
+            steps = {origin: 0}
+            queue = deque([origin])
+            while queue:
+                point = queue.popleft()
+                for neighbor in graph[point]:
+                    if neighbor not in steps:
+                        steps[neighbor] = steps[point] + 1
+                        queue.append(neighbor)
+            zones = sorted({zone for _, _, zone in details[net] if zone})
+            endpoints = {p: ref for p, ref, _ in details[net]}
+            excess, worst = max(((steps[p] - distance(p, origin)) * self.grid, ref)
+                                for p, ref, _ in details[net] if p != origin)
+            nets[net] = {'length': sum(map(len, graph.values())) * self.grid // 2,
+                         'bends': sum(len(peers) == 2 and is_corner(p, peers) for p, peers in graph.items()),
+                         'crossings': sum(len(self.occupied[p]) > 1 for p in graph),
+                         'zones': zones, 'zone_count': len(zones), 'max_detour': excess,
+                         'path': [endpoints[origin], worst]}
+        rankings = {key: sorted((net for net in nets if nets[net][key] > threshold),
+                                key=lambda net: (-nets[net][key], net))
+                    for key, threshold in [('zone_count', 1), ('max_detour', 0), ('crossings', 0)]}
+        return {'nets': nets, 'rankings': rankings}
 
-def route_plan(records, terminals, grid, priority):
+
+def route_plan(records, terminals, grid, priority, guides=None, report=None):
     if grid < 1:
         raise ValueError('Grid spacing must be positive.')
     priorities = list(dict.fromkeys(priority))
-    unknown = set(priorities) - {plan['net'] for plan, *_ in terminals}
+    nets = {plan['net'] for plan, *_ in terminals}
+    guides = RouteGuides({} if guides is None else guides, records, nets, grid)
+    unknown = set(priorities) - nets
     if unknown:
         raise ValueError('Unknown priority net(s): ' + ', '.join(sorted(unknown)))
     attempted = set()
     while len(attempted) < 12:
         attempted.add(tuple(priorities))
-        router = Router(records, terminals, grid)
+        router = Router(records, terminals, grid, guides)
         try:
             router.connect(priorities)
+            if report is not None:
+                report.update(router.report(terminals))
             return router.segments()
         except Unroutable as error:
             priorities = [error.net, *(net for net in priorities if net != error.net)]

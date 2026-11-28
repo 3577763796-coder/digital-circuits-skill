@@ -6,12 +6,14 @@
 
 ## What it does
 
-- Guides Codex from a lab brief and starter files to a pin-level wiring plan with explicit signal widths, clock edges, and reset behavior.
+- Guides an agent from a lab brief and starter files to a pin-level wiring plan with explicit signal widths, clock edges, and reset behavior.
 - Reads actual pin coordinates from Digital and routes ordinary wires for a circuit whose components are already placed. The router reports wire length, bends, and crossings.
 - Reads the finished circuit back into Digital and compares its electrical nets with the wiring plan. It flags open, split, or accidentally merged nets at specific pins.
 - Checks local subcircuit references, optionally enforces zero Tunnel components across the project, runs Digital tests, and exports an SVG. The verification command can also require an exact number of passing test cases.
 
 The skill guides design decisions such as module boundaries and component placement. The scripts handle pin inspection, routing, and verification. The workflow also calls for reopening a multi-file submission from a clean extraction directory.
+
+For dense designs, route with functional zones and preferred wiring channels, then inspect the worst detours and crossings by signal. Strict verification covers every pin and reachable sheet. Clock assertions identify the first failing cycle, edge and signal. See the [formats and examples](digital-circuits/references/complex.md) and [hierarchical write-pointer regression](tests/complex.py).
 
 ## Install the skill
 

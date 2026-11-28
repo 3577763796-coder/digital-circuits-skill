@@ -2,6 +2,7 @@
 """Inspect, route and verify hneemann/Digital project files."""
 
 import argparse
+from contextlib import ExitStack
 from functools import lru_cache
 import hashlib
 import json
@@ -49,9 +50,12 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
-def command(args, argv, cwd):
+def command(args, argv, cwd, allow_empty_tests=False):
     result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding=locale.getpreferredencoding(False), errors='replace', timeout=args.timeout)
+    if allow_empty_tests and result.returncode == 1 and 'no test cases given' in (
+            result.stdout + '\n' + result.stderr).lower().splitlines():
+        return ''
     if result.stdout:
         print(result.stdout, end='' if result.stdout.endswith('\n') else '\n')
     if result.stderr:
@@ -143,21 +147,27 @@ def local_project(main, no_tunnels):
                 raise ValueError(f'{circuit.name}: expected one local subcircuit for {reference}, found {len(found)}.')
             pending.append(found[0])
     print(f'Local project: {len(seen)} reachable .dig file(s)' + (', zero tunnels.' if no_tunnels else '.'))
+    return seen
 
 
-def read_plan(path):
+def read_plan(path, allow_empty=False):
     plan = document(existing_file(path))
     if not isinstance(plan, dict) or not plan:
         raise ValueError('The wiring plan must map circuit names to non-empty arrays of terminals.')
     for name, terminals in plan.items():
-        if not isinstance(terminals, list) or not terminals:
-            raise ValueError(f'{name}: expected a non-empty terminal array.')
+        if not isinstance(terminals, list) or (not terminals and not allow_empty):
+            raise ValueError(f'{name}: expected a terminal array with the pins in scope.')
         seen = set()
         for port in terminals:
             if (not isinstance(port, dict) or type(port.get('element')) is not int or port['element'] < 0 or
-                    not all(isinstance(port.get(key), str) and port[key].strip() for key in ('pin', 'net'))):
+                    not isinstance(port.get('pin'), str) or not port['pin'].strip() or 'net' not in port or
+                    (port['net'] is not None and not (isinstance(port['net'], str) and port['net'].strip()))):
                 raise ValueError(f'{name}: invalid element, pin or net in terminal {port!r}.')
-            key = (port['element'], port['pin'])
+            position = port.get('position')
+            if 'position' in port and (not isinstance(position, list) or len(position) != 2 or
+                                       any(type(v) is not int for v in position)):
+                raise ValueError(f'{name}: expected two integer coordinates for pin position.')
+            key = (port['element'], port['pin'], tuple(position) if position is not None else None)
             if key in seen:
                 raise ValueError(f'{name}: planned the same pin twice: {key}.')
             seen.add(key)
@@ -173,6 +183,8 @@ def find_pin(records, port):
     if 'kind' in port and record['kind'] != port['kind']:
         raise ValueError(f'{reference}: expected element type {port["kind"]}.')
     pins = [pin for pin in record['pins'] if pin['name'] == port['pin']]
+    if len(pins) > 1 and 'position' in port:
+        pins = [pin for pin in pins if pin['pos'] == port['position']]
     if len(pins) != 1:
         raise ValueError(f'{reference}: expected one exact pin, found {len(pins)}.')
     pin = pins[0]
@@ -181,15 +193,34 @@ def find_pin(records, port):
     return record, pin, reference
 
 
-def check_nets(args, main):
-    for file, terminals in read_plan(args.plan).items():
+def check_nets(args, main, reachable):
+    plan = read_plan(args.plan, allow_empty=args.strict)
+    if args.strict:
+        paths = [scoped_path(main.parent, file) for file in plan]
+        if len(set(paths)) != len(paths) or set(paths) != reachable:
+            missing = sorted(str(p.relative_to(main.parent)) for p in reachable - set(paths))
+            extra = sorted(str(p.relative_to(main.parent)) for p in set(paths) - reachable)
+            raise ValueError(f'Strict plan must name each reachable sheet once. Missing: {missing}. Extra: {extra}.')
+    for file, terminals in plan.items():
         circuit = existing_file(scoped_path(main.parent, file))
         records = inspect_native(args, circuit)
         expected_to_actual = {}
         actual_to_expected = {}
+        covered = set()
         for port in terminals:
-            _, pin, reference = find_pin(records, port)
+            try:
+                _, pin, reference = find_pin(records, port)
+            except ValueError as error:
+                raise ValueError(f'{file}: {error}') from error
+            key = (port['element'], pin['name'], tuple(pin['pos']))
+            if key in covered:
+                raise ValueError(f'{file}: planned the same physical pin twice: {reference}.')
+            covered.add(key)
             expected, actual = port['net'], pin['net']
+            if expected is None:
+                if actual is not None:
+                    raise ValueError(f'{file}: expected open pin {reference}, found electrical net {actual}.')
+                continue
             if actual is None:
                 raise ValueError(f'{file}: open pin {reference} on {expected}.')
             if expected_to_actual.setdefault(expected, actual) != actual:
@@ -197,31 +228,54 @@ def check_nets(args, main):
             other = actual_to_expected.setdefault(actual, expected)
             if other != expected:
                 raise ValueError(f'{file}: {other} and {expected} are shorted at {reference}.')
+        if args.strict:
+            missing = [f"{i}:{record['label'] or record['kind']}.{p['name']}"
+                       for i, record in enumerate(records) for p in record['pins']
+                       if (i, p['name'], tuple(p['pos'])) not in covered]
+            if missing:
+                raise ValueError(f'{file}: unplanned pins: ' + ', '.join(missing))
+            counts = {}
+            for port in terminals:
+                if port['net'] is not None:
+                    counts[port['net']] = counts.get(port['net'], 0) + 1
+            for port in terminals:
+                if counts.get(port['net']) == 1:
+                    _, _, reference = find_pin(records, port)
+                    raise ValueError(f"{file}: {reference} has no peer on planned net {port['net']}.")
         print(f'{file}: {len(terminals)} planned pins on {len(expected_to_actual)} verified nets.')
 
 
 def verify(args):
     main = existing_file(args.circuit)
     load_circuit(main)
-    if args.local_project or args.no_tunnels:
-        local_project(main, args.no_tunnels)
+    if args.strict and not args.plan:
+        raise ValueError('--strict requires a wiring --plan.')
+    reachable = local_project(main, args.no_tunnels) if args.local_project or args.no_tunnels or args.strict else None
     if args.plan:
-        check_nets(args, main)
+        check_nets(args, main, reachable)
     java = [java_bin(args), '-Djava.awt.headless=true', '-cp', str(existing_file(args.jar)), 'CLI']
     tests = [*java, 'test', str(main), '-verbose']
     if args.tests:
         tests.extend(['-tests', str(existing_file(args.tests))])
-    output = command(args, tests, main.parent)
+    output = command(args, tests, main.parent, allow_empty_tests=bool((args.cycles or args.strict) and not args.tests))
     count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
+    if args.cycles:
+        from cycle_tests import run_cycles
+        run_cycles(java, main, document(existing_file(args.cycles)), args.timeout)
     if args.svg:
         svg = absolute_path(args.svg)
         if svg.suffix.lower() != '.svg':
             raise ValueError('The drawing output must have a .svg extension.')
         command(args, [*java, 'svg', str(main), '-svg', str(svg)], main.parent)
         print(f'Schematic saved to {svg}')
-    print(f'Digital validation passed ({count} test cases reported).')
+    if count:
+        print(f'Digital validation passed ({count} test cases reported).')
+    elif args.cycles:
+        print('Digital validation passed (cycle assertions, zero regular test cases).')
+    else:
+        print('Structural checks passed. No functional test cases ran.')
 
 
 def route(args):
@@ -242,8 +296,17 @@ def route(args):
     key = args.circuit_key or output.name
     if key not in plan:
         raise ValueError(f'No entry for {key} in the plan. Set --circuit-key if needed.')
-    terminals = [(port, *find_pin(records['elements'], port)) for port in plan[key]]
-    segments, crossings, bends, length = route_plan(records['elements'], terminals, args.grid, args.priority)
+    checked = [(port, *find_pin(records['elements'], port)) for port in plan[key]]
+    terminals = [terminal for terminal in checked if terminal[0]['net'] is not None]
+    if not terminals:
+        raise ValueError(f'{key}: no connected terminals to route.')
+    guides = document(existing_file(args.guides)) if args.guides else {}
+    report_path = absolute_path(args.report) if args.report else None
+    if report_path and (report_path.suffix.lower() != '.json' or report_path.exists()):
+        raise ValueError('Use a new .json path for the routing report.')
+    report = {} if report_path else None
+    segments, crossings, bends, length = route_plan(records['elements'], terminals, args.grid, args.priority,
+                                                    guides=guides, report=report)
     if wires is None:
         wires = ET.SubElement(tree.getroot(), 'wires')
     for a, b in segments:
@@ -251,7 +314,20 @@ def route(args):
         for tag, (x, y) in [('p1', a), ('p2', b)]:
             ET.SubElement(wire, tag, {'x': str(x), 'y': str(y)})
     ET.indent(tree, space='  ')
-    tree.write(output, encoding='utf-8', xml_declaration=True)
+    with ExitStack() as rollback:
+        with output.open('xb') as target:
+            rollback.callback(output.unlink)
+            tree.write(target, encoding='utf-8', xml_declaration=True)
+        if report_path:
+            with report_path.open('x', encoding='utf-8') as target:
+                rollback.callback(report_path.unlink)
+                json.dump(report, target, indent=2, ensure_ascii=False)
+                target.write('\n')
+        rollback.pop_all()
+    if report_path:
+        for metric, names in report['rankings'].items():
+            scores = [f"{name} ({report['nets'][name][metric]})" for name in names[:5]]
+            print(f'{metric}: ' + ', '.join(scores))
     print(f'{output.name}: {len(segments)} ordinary wire segments, {crossings} crossings, {bends} bends, length {length}.')
 
 
@@ -273,6 +349,8 @@ def parser():
             sub.add_argument('--no-tunnels', action='store_true')
             sub.add_argument('--expect-tests', type=int)
             sub.add_argument('--plan')
+            sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
+            sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
             sub.add_argument('--tests', help='Optional separate Digital circuit file containing the test cases')
             sub.add_argument('--svg')
     sub = operations.add_parser('route')
@@ -283,6 +361,8 @@ def parser():
     sub.add_argument('--grid', type=int, default=20)
     sub.add_argument('--circuit-key')
     sub.add_argument('--priority', action='append', default=[])
+    sub.add_argument('--guides', help='JSON element zones and preferred ordinary-wire channels for this sheet')
+    sub.add_argument('--report', help='New JSON output with per-net geometry, worst detours and connected zones')
     sub.set_defaults(run=route)
     return root
 

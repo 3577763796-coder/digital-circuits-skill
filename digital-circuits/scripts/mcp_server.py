@@ -50,7 +50,8 @@ def build_server(root, jar, java, nashorn, timeout):
 
     @mcp.tool()
     def route(layout: str, pins: str, plan: str, output: str, grid: int = 20,
-              circuit_key: str | None = None, priority: list[str] | None = None) -> dict[str, str]:
+              circuit_key: str | None = None, priority: list[str] | None = None,
+              guides: str | None = None, report: str | None = None) -> dict[str, str]:
         """Route ordinary wires for a wire-free placed .dig file, using a pin snapshot and wiring plan."""
         args = [project_path(layout), '--pins', project_path(pins), '--plan', project_path(plan),
                 '--out', project_path(output), '--grid', str(grid)]
@@ -58,15 +59,19 @@ def build_server(root, jar, java, nashorn, timeout):
             args.extend(['--circuit-key', circuit_key])
         for net in priority or []:
             args.extend(['--priority', net])
+        for flag, path in [('--guides', guides), ('--report', report)]:
+            if path is not None:
+                args.extend([flag, project_path(path)])
         return run('route', args)
 
     @mcp.tool()
     def verify(circuit: str, plan: str | None = None, tests: str | None = None, svg: str | None = None,
                expect_tests: int | None = None, no_tunnels: bool = False,
-               local_project: bool = False) -> dict[str, str]:
+               local_project: bool = False, strict: bool = False,
+               cycles: str | None = None) -> dict[str, str]:
         """Run Digital tests, with optional net comparison, subcircuit checks, and SVG export."""
         args = [project_path(circuit), *engine]
-        for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg)]:
+        for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
         if expect_tests is not None:
@@ -75,6 +80,8 @@ def build_server(root, jar, java, nashorn, timeout):
             args.append('--no-tunnels')
         if local_project:
             args.append('--local-project')
+        if strict:
+            args.append('--strict')
         return run('verify', args)
 
     return mcp

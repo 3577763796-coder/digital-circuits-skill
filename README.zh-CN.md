@@ -13,6 +13,8 @@
 
 AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、布线和验收。多文件提交包会从独立解压目录再次验证。
 
+复杂电路可以设置元件分区、给关键导线预留通道，并按信号查看绕行和交叉。严格模式覆盖所有可达子图和引脚，逐周期断言能定位首次失败的周期、时钟阶段和信号。见[格式与实例](digital-circuits/references/complex.zh-CN.md)和[分层写指针回归](tests/complex.py)。
+
 ## 安装 Skill
 
 使用 [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) 安装时，可以选择目标 Agent。

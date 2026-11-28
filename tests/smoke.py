@@ -66,6 +66,9 @@ def write_fixture(folder):
                  (2, 'In_2', 'B'), (2, 'out', 'Y'), (3, 'in', 'Y')]
     plan = {'and_gate.dig': [{'element': i, 'pin': pin, 'net': net} for i, pin, net in terminals]}
     (folder/'plan.json').write_text(json.dumps(plan), encoding='utf-8')
+    (folder/'guides.json').write_text(json.dumps({'zones': {'inputs': [0, 1], 'logic': [2], 'output': [3]}}))
+    (folder/'cycles.json').write_text(json.dumps({'clock': 'A', 'inputs': ['B'], 'outputs': ['Y'],
+        'cycles': [{'drive': {'B': 1}, 'before': {'Y': 0}, 'rising': {'Y': 1}, 'falling': {'Y': 0}}]}))
 
 
 def check_outputs(folder):
@@ -102,9 +105,10 @@ async def mcp_smoke(folder, java, jar):
             assert {tool.name for tool in (await session.list_tools()).tools} == {'inspect', 'route', 'verify'}
             calls = [
                 ('inspect', {'circuit': 'layout.dig', 'output': 'pins.json'}),
-                ('route', {'layout': 'layout.dig', 'pins': 'pins.json', 'plan': 'plan.json', 'output': 'and_gate.dig'}),
+                ('route', {'layout': 'layout.dig', 'pins': 'pins.json', 'plan': 'plan.json', 'output': 'and_gate.dig',
+                           'guides': 'guides.json', 'report': 'routing.json'}),
                 ('verify', {'circuit': 'and_gate.dig', 'plan': 'plan.json', 'no_tunnels': True,
-                            'expect_tests': 1, 'svg': 'and_gate.svg'}),
+                            'expect_tests': 1, 'svg': 'and_gate.svg', 'strict': True, 'cycles': 'cycles.json'}),
             ]
             for operation, kwargs in calls:
                 result = await session.call_tool(operation, kwargs)
@@ -112,6 +116,7 @@ async def mcp_smoke(folder, java, jar):
                 print(f'MCP {operation}: passed')
             outside = await session.call_tool('inspect', {'circuit': '../outside.dig', 'output': 'outside.json'})
             assert outside.isError and 'project root' in str(outside.content), outside.content
+    assert json.loads((folder/'routing.json').read_text())['nets']['Y']['zones'] == ['logic', 'output']
     check_outputs(folder)
 
 
