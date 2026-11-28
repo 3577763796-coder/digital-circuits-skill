@@ -108,7 +108,10 @@ async def mcp_smoke(folder, java, jar):
                 ('route', {'layout': 'layout.dig', 'pins': 'pins.json', 'plan': 'plan.json', 'output': 'and_gate.dig',
                            'guides': 'guides.json', 'report': 'routing.json'}),
                 ('verify', {'circuit': 'and_gate.dig', 'plan': 'plan.json', 'no_tunnels': True,
-                            'expect_tests': 1, 'svg': 'and_gate.svg', 'strict': True, 'cycles': 'cycles.json'}),
+                            'expect_tests': 1, 'svg': 'and_gate.svg', 'strict': True, 'cycles': 'cycles.json',
+                            'baseline': 'pins.json'}),
+                ('route', {'layout': 'and_gate.dig', 'plan': 'plan.json', 'output': 'revised.dig',
+                           'replace_nets': ['Y']}),
             ]
             for operation, kwargs in calls:
                 result = await session.call_tool(operation, kwargs)
@@ -117,6 +120,7 @@ async def mcp_smoke(folder, java, jar):
             outside = await session.call_tool('inspect', {'circuit': '../outside.dig', 'output': 'outside.json'})
             assert outside.isError and 'project root' in str(outside.content), outside.content
     assert json.loads((folder/'routing.json').read_text())['nets']['Y']['zones'] == ['logic', 'output']
+    assert ET.parse(folder/'revised.dig').find('./wires/wire') is not None
     check_outputs(folder)
 
 

@@ -38,6 +38,7 @@ In the wiring plan, a key names the intended `.dig` relative to the main circuit
 `verify --plan` compares planned and actual nets. Include all pins whose connectivity matters for the check. For program ROM tests, set `isProgramMemory=true` and put `program(0x0189,0x0219,...)` after the test header. Add a test without that instruction when the default ROM also needs coverage.
 
 For advanced checks and their file formats, see [strict plans, routed paths and clock cycles](complex.md).
+To edit an already wired sheet, use [selective routing and dependency baselines](edits.md).
 
 ## Optional MCP server
 

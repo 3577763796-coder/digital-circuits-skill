@@ -15,6 +15,8 @@ AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、�
 
 复杂电路可以设置元件分区、给关键导线预留通道，并按信号查看绕行和交叉。严格模式覆盖所有可达子图和引脚，逐周期断言能定位首次失败的周期、时钟阶段和信号。见[格式与实例](digital-circuits/references/complex.zh-CN.md)和[分层写指针回归](tests/complex.py)。
 
+已有布线的项目可以只补接或重布指定信号，并由 Digital 核对其余连线。接线计划可以用唯一标签定位实例。依赖快照会报告子图端口变化和需要复查的上层实例。见[编辑与依赖检查示例](digital-circuits/references/edits.zh-CN.md)。
+
 ## 安装 Skill
 
 使用 [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) 安装时，可以选择目标 Agent。

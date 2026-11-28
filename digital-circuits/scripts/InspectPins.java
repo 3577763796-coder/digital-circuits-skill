@@ -1,9 +1,13 @@
 import de.neemann.digital.cli.CircuitLoader;
+import de.neemann.digital.core.element.Keys;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.Pin;
 import de.neemann.digital.draw.elements.VisualElement;
+import de.neemann.digital.draw.elements.Wire;
 import de.neemann.digital.draw.graphics.GraphicMinMax;
 import de.neemann.digital.draw.graphics.Vector;
+import de.neemann.digital.draw.library.ElementLibrary;
+import de.neemann.digital.draw.library.ElementTypeDescriptionCustom;
 import de.neemann.digital.draw.model.Net;
 import de.neemann.digital.draw.model.NetList;
 import java.nio.charset.StandardCharsets;
@@ -20,11 +24,59 @@ public final class InspectPins {
         return new JSONArray().put(vector.x).put(vector.y);
     }
 
+    private static JSONArray ports(Circuit circuit) {
+        JSONArray ports = new JSONArray();
+        for (VisualElement element : circuit.getElements()) {
+            String kind = element.getElementName();
+            if (kind.equals("In") || kind.equals("Clock") || kind.equals("Out")) {
+                int bits = kind.equals("Clock") ? 1 : element.getElementAttributes().get(Keys.BITS);
+                ports.put(new JSONObject().put("name", element.getElementAttributes().getLabel())
+                        .put("direction", kind.equals("Out") ? "output" : "input")
+                        .put("clock", kind.equals("Clock"))
+                        .put("bits", bits)
+                        .put("number", element.getElementAttributes().get(Keys.PINNUMBER)));
+            }
+        }
+        return ports;
+    }
+
+    private static void dependencies(Circuit circuit, String sheet, ElementLibrary library, Path root,
+                                     Map<Circuit, Boolean> seen, JSONObject files, JSONArray instances) throws Exception {
+        if (seen.put(circuit, true) != null)
+            return;
+        int index = -1;
+        for (VisualElement element : circuit.getElements()) {
+            index++;
+            if (!element.getElementName().toLowerCase(java.util.Locale.ROOT).endsWith(".dig"))
+                continue;
+            var type = library.getElementType(element.getElementName());
+            if (!(type instanceof ElementTypeDescriptionCustom))
+                continue;
+            var custom = (ElementTypeDescriptionCustom) type;
+            Path path = custom.getFile().getCanonicalFile().toPath();
+            if (!path.startsWith(root))
+                throw new IllegalArgumentException("Dependency is outside the circuit directory: " + path);
+            String file = root.relativize(path).toString().replace('\\', '/');
+            if (!files.has(file))
+                files.put(file, ports(custom.getCircuit()));
+            Circuit child = custom.getResolvedCircuit(element.getElementAttributes());
+            JSONArray pins = new JSONArray();
+            for (Pin pin : element.getPins())
+                pins.put(new JSONArray().put(pin.getName()).put(pin.getDirection().toString())
+                        .put(point(pin.getPos().sub(element.getPos()))));
+            instances.put(new JSONObject().put("sheet", sheet).put("element", index).put("file", file)
+                    .put("label", element.getElementAttributes().getLabel()).put("pos", point(element.getPos()))
+                    .put("ports", ports(child)).put("pins", pins));
+            dependencies(child, file, library, root, seen, files, instances);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) {
+        if (args.length < 2 || args.length > 3) {
             throw new IllegalArgumentException("Expected a .dig input and JSON output path.");
         }
-        Circuit circuit = new CircuitLoader(args[0], true).getCircuit();
+        CircuitLoader loader = new CircuitLoader(args[0], true);
+        Circuit circuit = loader.getCircuit();
         NetList nets = new NetList(circuit);
         Map<Net, Integer> netIds = new IdentityHashMap<>();
         JSONArray elements = new JSONArray();
@@ -44,6 +96,24 @@ public final class InspectPins {
                     .put("max", point(bounds.getMax())).put("pins", pins));
         }
 
-        Files.writeString(Path.of(args[1]), elements.toString(2) + "\n", StandardCharsets.UTF_8);
+        Map<Wire, Integer> wireNets = new IdentityHashMap<>();
+        for (Net net : nets) {
+            int id = netIds.computeIfAbsent(net, key -> netIds.size());
+            if (net.getWires() != null)
+                for (Wire wire : net.getWires())
+                    wireNets.put(wire, id);
+        }
+        JSONArray wires = new JSONArray();
+        for (Wire wire : circuit.getWires())
+            wires.put(new JSONObject().put("a", point(wire.p1)).put("b", point(wire.p2))
+                    .put("net", wireNets.getOrDefault(wire, -1)));
+        JSONObject files = new JSONObject();
+        JSONArray instances = new JSONArray();
+        if (args.length == 3)
+            dependencies(circuit, "", loader.getLibrary(), Path.of(args[0]).toRealPath().getParent(),
+                         new IdentityHashMap<>(), files, instances);
+        JSONObject snapshot = new JSONObject().put("elements", elements).put("wires", wires)
+                .put("dependencies", files).put("instances", instances);
+        Files.writeString(Path.of(args[1]), snapshot.toString(2) + "\n", StandardCharsets.UTF_8);
     }
 }

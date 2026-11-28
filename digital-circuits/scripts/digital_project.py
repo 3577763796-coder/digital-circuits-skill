@@ -2,9 +2,9 @@
 """Inspect, route and verify hneemann/Digital project files."""
 
 import argparse
+from collections import defaultdict
 from contextlib import ExitStack
 from functools import lru_cache
-import hashlib
 import json
 import locale
 import os
@@ -13,8 +13,10 @@ import re
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from xml.etree import ElementTree as ET
+
+from project_baseline import affected, changed_files, check_baseline, check_route_snapshot, digest, scoped_path
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -31,8 +33,9 @@ def existing_file(value):
     return path
 
 
-def load_circuit(path):
-    tree = ET.parse(path)
+def load_circuit(path, preserve_comments=False):
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True)) if preserve_comments else None
+    tree = ET.parse(path, parser=parser)
     if tree.getroot().tag != 'circuit' or tree.find('visualElements') is None:
         raise ValueError(f'Expected a Digital circuit: {path}')
     return tree
@@ -40,10 +43,6 @@ def load_circuit(path):
 
 def document(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def write_json(path, value):
@@ -91,7 +90,7 @@ def nashorn_path(args, java):
     raise ValueError('Supply the real JRE 8 executable via --java, or point --nashorn to its lib/ext/nashorn.jar.')
 
 
-def inspect_native(args, circuit):
+def inspect_native(args, circuit, project=False):
     java = java_bin(args)
     jar = existing_file(args.jar)
     major = java_major(java, args.timeout)
@@ -107,8 +106,12 @@ def inspect_native(args, circuit):
     with TemporaryDirectory(prefix='digital-pins-') as temporary:
         output = Path(temporary)/'pins.json'
         command(args, [java, '-Djava.awt.headless=true', '-cp', classpath,
-                       *entry, str(circuit), str(output)], circuit.parent)
-        return document(output)
+                       *entry, str(circuit), str(output), *(['--project'] if project else [])], circuit.parent)
+        snapshot = document(output)
+    for file, ports in snapshot['dependencies'].items():
+        dependency = existing_file(scoped_path(circuit.parent, file))
+        snapshot['dependencies'][file] = {'sha256': digest(dependency), 'ports': ports}
+    return snapshot
 
 
 def inspect(args):
@@ -117,15 +120,12 @@ def inspect(args):
     output = absolute_path(args.out)
     if output.suffix.lower() != '.json':
         raise ValueError('Pin output must have a .json extension.')
-    write_json(output, {'sha256': digest(circuit), 'elements': inspect_native(args, circuit)})
+    before = digest(circuit)
+    snapshot = inspect_native(args, circuit, project=True)
+    if digest(circuit) != before:
+        raise ValueError('The circuit changed during inspection. Inspect it again.')
+    write_json(output, {'sha256': before, **snapshot})
     print(f'Pin coordinates and net IDs saved to {output}')
-
-
-def scoped_path(root, value):
-    path = (root/value.replace('\\', '/')).resolve()
-    if not path.is_relative_to(root):
-        raise ValueError(f'Reference leaves the local project: {value}')
-    return path
 
 
 def local_project(main, no_tunnels):
@@ -159,7 +159,9 @@ def read_plan(path, allow_empty=False):
             raise ValueError(f'{name}: expected a terminal array with the pins in scope.')
         seen = set()
         for port in terminals:
-            if (not isinstance(port, dict) or type(port.get('element')) is not int or port['element'] < 0 or
+            if (not isinstance(port, dict) or ('element' in port) == ('instance' in port) or
+                    ('element' in port and (type(port['element']) is not int or port['element'] < 0)) or
+                    ('instance' in port and not (isinstance(port['instance'], str) and port['instance'].strip())) or
                     not isinstance(port.get('pin'), str) or not port['pin'].strip() or 'net' not in port or
                     (port['net'] is not None and not (isinstance(port['net'], str) and port['net'].strip()))):
                 raise ValueError(f'{name}: invalid element, pin or net in terminal {port!r}.')
@@ -167,7 +169,7 @@ def read_plan(path, allow_empty=False):
             if 'position' in port and (not isinstance(position, list) or len(position) != 2 or
                                        any(type(v) is not int for v in position)):
                 raise ValueError(f'{name}: expected two integer coordinates for pin position.')
-            key = (port['element'], port['pin'], tuple(position) if position is not None else None)
+            key = (port.get('element', port.get('instance')), port['pin'], tuple(position) if position is not None else None)
             if key in seen:
                 raise ValueError(f'{name}: planned the same pin twice: {key}.')
             seen.add(key)
@@ -193,6 +195,33 @@ def find_pin(records, port):
     return record, pin, reference
 
 
+def resolve_ports(records, terminals):
+    labels = defaultdict(list)
+    for index, record in enumerate(records):
+        if record['label']:
+            labels[record['label']].append(index)
+    checked = []
+    seen = set()
+    for port in terminals:
+        if 'instance' in port:
+            label = port['instance']
+            matches = labels[label]
+            if len(matches) != 1:
+                raise ValueError(f'Instance label {label!r}: expected one element, found {len(matches)}.')
+            port = {**port, 'element': matches[0]}
+        record, pin, reference = find_pin(records, port)
+        key = pin_key(port['element'], pin)
+        if key in seen:
+            raise ValueError(f'Planned the same physical pin twice: {reference}.')
+        seen.add(key)
+        checked.append((port, record, pin, reference))
+    return checked
+
+
+def pin_key(index, pin):
+    return index, pin['name'], tuple(pin['pos'])
+
+
 def check_nets(args, main, reachable):
     plan = read_plan(args.plan, allow_empty=args.strict)
     if args.strict:
@@ -203,19 +232,16 @@ def check_nets(args, main, reachable):
             raise ValueError(f'Strict plan must name each reachable sheet once. Missing: {missing}. Extra: {extra}.')
     for file, terminals in plan.items():
         circuit = existing_file(scoped_path(main.parent, file))
-        records = inspect_native(args, circuit)
+        records = inspect_native(args, circuit)['elements']
         expected_to_actual = {}
         actual_to_expected = {}
         covered = set()
-        for port in terminals:
-            try:
-                _, pin, reference = find_pin(records, port)
-            except ValueError as error:
-                raise ValueError(f'{file}: {error}') from error
-            key = (port['element'], pin['name'], tuple(pin['pos']))
-            if key in covered:
-                raise ValueError(f'{file}: planned the same physical pin twice: {reference}.')
-            covered.add(key)
+        try:
+            checked = resolve_ports(records, terminals)
+        except ValueError as error:
+            raise ValueError(f'{file}: {error}') from error
+        for port, _, pin, reference in checked:
+            covered.add(pin_key(port['element'], pin))
             expected, actual = port['net'], pin['net']
             if expected is None:
                 if actual is not None:
@@ -231,16 +257,15 @@ def check_nets(args, main, reachable):
         if args.strict:
             missing = [f"{i}:{record['label'] or record['kind']}.{p['name']}"
                        for i, record in enumerate(records) for p in record['pins']
-                       if (i, p['name'], tuple(p['pos'])) not in covered]
+                       if pin_key(i, p) not in covered]
             if missing:
                 raise ValueError(f'{file}: unplanned pins: ' + ', '.join(missing))
             counts = {}
             for port in terminals:
                 if port['net'] is not None:
                     counts[port['net']] = counts.get(port['net'], 0) + 1
-            for port in terminals:
+            for port, _, _, reference in checked:
                 if counts.get(port['net']) == 1:
-                    _, _, reference = find_pin(records, port)
                     raise ValueError(f"{file}: {reference} has no peer on planned net {port['net']}.")
         print(f'{file}: {len(terminals)} planned pins on {len(expected_to_actual)} verified nets.')
 
@@ -248,6 +273,18 @@ def check_nets(args, main, reachable):
 def verify(args):
     main = existing_file(args.circuit)
     load_circuit(main)
+    if args.baseline:
+        baseline = document(existing_file(args.baseline))
+        try:
+            current = inspect_native(args, main, project=True)
+        except ValueError as error:
+            changes = changed_files(baseline, main.parent)
+            if changes:
+                locations = affected(changes, baseline['instances'], main.name)
+                raise ValueError('Digital could not load the changed dependencies: ' + ', '.join(sorted(changes))
+                                 + '. Check affected instances: ' + '; '.join(locations)) from error
+            raise
+        check_baseline(baseline, current, main.name)
     if args.strict and not args.plan:
         raise ValueError('--strict requires a wiring --plan.')
     reachable = local_project(main, args.no_tunnels) if args.local_project or args.no_tunnels or args.strict else None
@@ -257,7 +294,8 @@ def verify(args):
     tests = [*java, 'test', str(main), '-verbose']
     if args.tests:
         tests.extend(['-tests', str(existing_file(args.tests))])
-    output = command(args, tests, main.parent, allow_empty_tests=bool((args.cycles or args.strict) and not args.tests))
+    output = command(args, tests, main.parent,
+                     allow_empty_tests=bool((args.cycles or args.strict or args.baseline) and not args.tests))
     count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
@@ -279,24 +317,43 @@ def verify(args):
 
 
 def route(args):
+    from incremental_wiring import IncrementalPatch
     from wire_router import route_plan
 
     circuit = existing_file(args.circuit)
     output = absolute_path(args.out)
     if output.suffix.lower() != '.dig' or output.exists() or output.parent != circuit.parent:
         raise ValueError('Use a new .dig output in the same folder as the layout.')
-    tree = load_circuit(circuit)
+    if set(args.net) & set(args.replace_net):
+        raise ValueError('Choose either --net or --replace-net for each selected network.')
+    selected = set(args.net + args.replace_net)
+    incremental = bool(selected)
+    if incremental and not args.jar:
+        raise ValueError('Incremental routing requires --jar for native before-and-after verification.')
+    before_hash = digest(circuit)
+    tree = load_circuit(circuit, preserve_comments=incremental)
     wires = tree.find('wires')
-    if wires is not None and len(wires):
-        raise ValueError('The routing helper expects a placed layout with no existing wires.')
-    records = document(existing_file(args.pins))
-    if records['sha256'] != digest(circuit):
-        raise ValueError('Pin geometry is stale. Inspect this exact layout file again.')
-    plan = read_plan(args.plan)
-    key = args.circuit_key or output.name
+    if not incremental and wires is not None and len(wires):
+        raise ValueError('This layout already has wires. Select specific nets with --net or --replace-net.')
+    hierarchical = any((element.findtext('elementName') or '').lower().endswith('.dig')
+                       for element in tree.findall('./visualElements/visualElement'))
+    saved = document(existing_file(args.pins)) if args.pins else None
+    if saved is not None:
+        if saved['sha256'] != before_hash:
+            raise ValueError('Pin geometry is stale. Inspect this exact layout file again.')
+        check_route_snapshot(saved, circuit, hierarchical)
+    if not incremental and saved is None:
+        raise ValueError('Routing a new layout requires --pins from inspect.')
+    snapshot = inspect_native(args, circuit, project=True) if incremental else saved
+    if incremental and saved is not None and 'dependencies' in saved:
+        check_baseline(saved, snapshot, circuit.name)
+    if any(Path(file).name.casefold() == output.name.casefold() for file in snapshot.get('dependencies', {})):
+        raise ValueError(f'Output filename {output.name} would shadow a subcircuit.')
+    plan = read_plan(args.plan, allow_empty=True)
+    key = args.circuit_key or (circuit.name if incremental and circuit.name in plan else output.name)
     if key not in plan:
         raise ValueError(f'No entry for {key} in the plan. Set --circuit-key if needed.')
-    checked = [(port, *find_pin(records['elements'], port)) for port in plan[key]]
+    checked = resolve_ports(snapshot['elements'], plan[key])
     terminals = [terminal for terminal in checked if terminal[0]['net'] is not None]
     if not terminals:
         raise ValueError(f'{key}: no connected terminals to route.')
@@ -305,15 +362,41 @@ def route(args):
     if report_path and (report_path.suffix.lower() != '.json' or report_path.exists()):
         raise ValueError('Use a new .json path for the routing report.')
     report = {} if report_path else None
-    segments, crossings, bends, length = route_plan(records['elements'], terminals, args.grid, args.priority,
-                                                    guides=guides, report=report)
+    patch = IncrementalPatch(snapshot, wires, checked, selected, set(args.replace_net)) if incremental else None
+    if patch is not None and not patch.terminals:
+        print('Selected nets already match the plan.')
+        segments, crossings, bends, length = [], 0, 0, 0
+        if report is not None:
+            report.update(nets={}, rankings={})
+    else:
+        segments, crossings, bends, length = route_plan(
+            snapshot['elements'], patch.terminals if patch else terminals, args.grid, args.priority, guides=guides,
+            report=report, locked=patch.locked if patch else (), report_terminals=patch.report_terminals if patch else None)
     if wires is None:
         wires = ET.SubElement(tree.getroot(), 'wires')
+    if patch:
+        for wire in patch.removed:
+            wires.remove(wire)
     for a, b in segments:
         wire = ET.SubElement(wires, 'wire')
         for tag, (x, y) in [('p1', a), ('p2', b)]:
             ET.SubElement(wire, tag, {'x': str(x), 'y': str(y)})
-    ET.indent(tree, space='  ')
+    if patch:
+        # Read the candidate in the circuit's directory so Digital resolves the same local library.
+        with NamedTemporaryFile(dir=circuit.parent, prefix='.digital-route-', suffix='.dig', delete=False) as target:
+            staged = Path(target.name)
+        try:
+            tree.write(staged, encoding='utf-8', xml_declaration=True)
+            verified = patch.verify(inspect_native(args, staged))
+        finally:
+            staged.unlink()
+        if changed_files(snapshot, circuit.parent):
+            raise ValueError('A subcircuit changed during routing. Inspect the project and retry.')
+        print(f'Native comparison passed for {len(patch.expected)} edited nets and {verified} unchanged nets.')
+    else:
+        ET.indent(tree, space='  ')
+    if digest(circuit) != before_hash:
+        raise ValueError('The input circuit changed during routing. Inspect it again.')
     with ExitStack() as rollback:
         with output.open('xb') as target:
             rollback.callback(output.unlink)
@@ -328,7 +411,9 @@ def route(args):
         for metric, names in report['rankings'].items():
             scores = [f"{name} ({report['nets'][name][metric]})" for name in names[:5]]
             print(f'{metric}: ' + ', '.join(scores))
-    print(f'{output.name}: {len(segments)} ordinary wire segments, {crossings} crossings, {bends} bends, length {length}.')
+    scope = 'edited nets: ' if incremental else ''
+    print(f'{output.name}: {scope}{len(segments)} ordinary wire segments, {crossings} crossings, '
+          f'{bends} bends, length {length}.')
 
 
 def parser():
@@ -349,13 +434,14 @@ def parser():
             sub.add_argument('--no-tunnels', action='store_true')
             sub.add_argument('--expect-tests', type=int)
             sub.add_argument('--plan')
+            sub.add_argument('--baseline', help='Compare local dependency fingerprints and interfaces against a prior inspect result')
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
             sub.add_argument('--tests', help='Optional separate Digital circuit file containing the test cases')
             sub.add_argument('--svg')
     sub = operations.add_parser('route')
     sub.add_argument('circuit')
-    sub.add_argument('--pins', required=True)
+    sub.add_argument('--pins')
     sub.add_argument('--plan', required=True)
     sub.add_argument('--out', required=True)
     sub.add_argument('--grid', type=int, default=20)
@@ -363,6 +449,12 @@ def parser():
     sub.add_argument('--priority', action='append', default=[])
     sub.add_argument('--guides', help='JSON element zones and preferred ordinary-wire channels for this sheet')
     sub.add_argument('--report', help='New JSON output with per-net geometry, worst detours and connected zones')
+    sub.add_argument('--net', action='append', default=[], help='Add or extend only this net, preserving its existing path')
+    sub.add_argument('--replace-net', action='append', default=[], help='Reroute only this net from scratch')
+    sub.add_argument('--jar', help='Digital.jar for native readback when editing existing wires')
+    sub.add_argument('--java', default='java')
+    sub.add_argument('--nashorn')
+    sub.add_argument('--timeout', default=30, type=float)
     sub.set_defaults(run=route)
     return root
 

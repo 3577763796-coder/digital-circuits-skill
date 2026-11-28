@@ -15,6 +15,8 @@ The skill guides design decisions such as module boundaries and component placem
 
 For dense designs, route with functional zones and preferred wiring channels, then inspect the worst detours and crossings by signal. Strict verification covers every pin and reachable sheet. Clock assertions identify the first failing cycle, edge and signal. See the [formats and examples](digital-circuits/references/complex.md) and [hierarchical write-pointer regression](tests/complex.py).
 
+To edit a wired project, select the nets to extend or reroute and let Digital confirm the surrounding connections. Plans can use unique instance labels. Compare dependency snapshots to find subcircuit port changes and the parent instances affected. See [editing and dependency examples](digital-circuits/references/edits.md).
+
 ## Install the skill
 
 Use the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) and select your agent during installation.

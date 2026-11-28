@@ -51,6 +51,7 @@ python scripts/digital_project.py verify "$main" --jar "$jar" --java "$java" --p
 把 ROM 设为程序存储器（`.dig` 属性 `isProgramMemory=true`）。在测试表头下写 `program(0x0189,0x0219,...)`，后面继续保留原始的输入和预期输出行。程序指令以机器字为单位。默认 ROM 内容可以另外用一个不含 `program(...)` 的测试覆盖。
 
 多层引脚覆盖、布线分区与逐周期断言的文件格式见[复杂电路验收](complex.zh-CN.md)。
+已布线图的局部编辑和子图接口对比见[已有工程编辑](edits.zh-CN.md)。
 
 ## MCP 配置
 

@@ -1,4 +1,4 @@
-"""Orthogonal wiring for a placed Digital circuit with an empty wire list."""
+"""Orthogonal wiring for placed Digital circuits."""
 
 from collections import defaultdict, deque
 from heapq import heappop, heappush
@@ -79,12 +79,15 @@ class RouteGuides:
 
 
 class Router:
-    def __init__(self, records, terminals, grid, guides):
+    def __init__(self, records, terminals, grid, guides, locked):
         self.grid = grid
         self.guides = guides
         self.occupied = defaultdict(dict)
         self.graphs = defaultdict(lambda: defaultdict(set))
         self.groups = defaultdict(list)
+        self.anchor_ends = defaultdict(set)
+        self.anchors = defaultdict(set)
+        self.locked_ends = set()
         self.pins = {self.cell(pin['pos']) for item in records for pin in item['pins']}
         self.blocks = set()
         for record in records:
@@ -93,6 +96,8 @@ class Router:
             for x in range(-(-x1 // grid), x2 // grid + 1):
                 for y in range(-(-y1 // grid), y2 // grid + 1):
                     self.blocks.add((x, y))
+        for net, a, b in locked:
+            self.lock_wire(net, a, b)
         for plan, record, pin, reference in terminals:
             self.reserve(plan, record, pin, reference)
         xs, ys = zip(*(self.blocks | self.pins | self.occupied.keys() | set(guides.ends)))
@@ -105,6 +110,28 @@ class Router:
 
     def point(self, cell):
         return tuple(coordinate * self.grid for coordinate in cell)
+
+    def lock_wire(self, net, a, b):
+        aligned = all(value % self.grid == 0 for value in (*a, *b))
+        orthogonal = a[0] == b[0] or a[1] == b[1]
+        if not aligned or not orthogonal:
+            if isinstance(net, str):
+                raise ValueError(f'{net}: existing segment {a} to {b} is diagonal or off the routing grid.')
+            # Keep the search outside the conservative grid envelope of an irregular locked wire.
+            xs, ys = (range(min(x, y) // self.grid, -(-max(x, y) // self.grid) + 1) for x, y in zip(a, b))
+            self.blocks.update((x, y) for x in xs for y in ys)
+            return
+        start, end = sorted((self.cell(a), self.cell(b)))
+        positions = [(x, y) for x in range(start[0], end[0] + 1) for y in range(start[1], end[1] + 1)]
+        if not isinstance(net, str):
+            self.locked_ends.update((start, end))
+        else:
+            self.anchor_ends[net].update((start, end))
+            self.anchors[net].update(positions)
+        if start == end:
+            self.occupied[start][net] = set()
+        for first, second in zip(positions, positions[1:]):
+            self.add_edge(net, first, second)
 
     def reserve(self, plan, record, pin, reference):
         if 'exit' in plan:
@@ -121,9 +148,11 @@ class Router:
         if origin in self.occupied:
             raise ValueError(f'{reference}: overlaps another planned pin at {pin["pos"]}.')
         escape = offset(origin, SIDES[side])
-        if escape in self.blocks or escape in self.pins or escape in self.occupied:
-            raise ValueError(f'{reference}: the pin exit is blocked at {self.point(escape)}.')
         net = plan['net']
+        occupants = self.occupied.get(escape, {})
+        own_anchor = escape in self.anchors.get(net, ()) and set(occupants) == {net}
+        if escape in self.blocks or escape in self.pins or (occupants and not own_anchor):
+            raise ValueError(f'{reference}: the pin exit is blocked at {self.point(escape)}.')
         self.add_edge(net, origin, escape)
         self.groups[net].append((origin, escape, pin['direction'] == 'output'))
 
@@ -145,6 +174,8 @@ class Router:
             return None
         if net in occupants:
             return 0
+        if point in self.locked_ends or any(point in self.anchor_ends.get(owner, ()) for owner in occupants):
+            return None
         adjacent = next(iter(occupants.values()))
         vertical_to_path = -movement[1], movement[0]
         if adjacent == {offset(point, vertical_to_path), offset(point, opposed(vertical_to_path))}:
@@ -152,7 +183,10 @@ class Router:
         return None
 
     def find_path(self, net, start, previous_step, tree, unused_escapes):
-        goals = {point for point in tree if point not in self.pins and len(self.occupied[point]) == 1}
+        goals = {point for point in tree if point not in self.pins and point not in self.blocks
+                 and len(self.occupied[point]) == 1}
+        if not goals:
+            raise Unroutable(net, self.point(start))
 
         def estimated_cost(point):
             return min(distance(point, goal) for goal in goals)
@@ -197,13 +231,19 @@ class Router:
             xs, ys = zip(*points)
             return len(points), max(xs) - min(xs) + max(ys) - min(ys)
 
-        for net in priority + sorted(self.groups.keys() - set(priority), key=lambda n: (weight(n), n), reverse=True):
+        order = [net for net in priority if net in self.groups]
+        order.extend(sorted(self.groups.keys() - set(priority), key=lambda n: (weight(n), n), reverse=True))
+        for net in order:
             terminals = self.groups[net]
-            if len(terminals) < 2:
-                raise ValueError(f'{net}: a planned wire needs at least two terminals.')
-            source = next((port for port in terminals if port[2]), terminals[0])
-            destinations = [port for port in terminals if port != source]
-            tree = set(source[:2])
+            if net in self.anchors:
+                tree = self.anchors[net].copy()
+                destinations = list(terminals)
+            else:
+                if len(terminals) < 2:
+                    raise ValueError(f'{net}: a planned wire needs at least two terminals.')
+                source = next((port for port in terminals if port[2]), terminals[0])
+                destinations = [port for port in terminals if port != source]
+                tree = set(source[:2])
             while destinations:
                 nearest = min(destinations, key=lambda port: min(distance(port[1], point) for point in tree))
                 destinations.remove(nearest)
@@ -218,9 +258,12 @@ class Router:
     def segments(self):
         result = []
         bends = 0
-        for graph in self.graphs.values():
+        for net, graph in self.graphs.items():
+            if not isinstance(net, str):
+                continue
             ends = {point for point, neighbors in graph.items() if len(neighbors) != 2 or is_corner(point, neighbors)}
             bends += sum(len(graph[point]) == 2 for point in ends)
+            ends.update(self.anchor_ends.get(net, ()))
             emitted = set()
             for start in sorted(ends):
                 for next_cell in sorted(graph[start]):
@@ -231,7 +274,8 @@ class Router:
                     if segment not in emitted:
                         emitted.add(segment)
                         result.append((self.point(start), self.point(current)))
-        crossings = sum(len(nets) > 1 for nets in self.occupied.values())
+        crossings = sum(len(nets) > 1 and any(isinstance(net, str) for net in nets)
+                        for nets in self.occupied.values())
         return result, crossings, bends, sum(distance(a, b) for a, b in result)
 
     def report(self, terminals):
@@ -240,7 +284,9 @@ class Router:
             details[port['net']].append((self.cell(pin['pos']), reference, self.guides.zones.get(port['element'])))
         nets = {}
         for net, graph in self.graphs.items():
-            origin = next((p for p, _, output in self.groups[net] if output), self.groups[net][0][0])
+            if net not in details:
+                continue
+            origin = next((p for p, _, output in self.groups[net] if output), details[net][0][0])
             # Grid edges have equal length. Measure the actual shortest routed path to each pin.
             steps = {origin: 0}
             queue = deque([origin])
@@ -265,11 +311,11 @@ class Router:
         return {'nets': nets, 'rankings': rankings}
 
 
-def route_plan(records, terminals, grid, priority, guides=None, report=None):
+def route_plan(records, terminals, grid, priority, guides=None, report=None, locked=(), report_terminals=None):
     if grid < 1:
         raise ValueError('Grid spacing must be positive.')
     priorities = list(dict.fromkeys(priority))
-    nets = {plan['net'] for plan, *_ in terminals}
+    nets = {plan['net'] for plan, *_ in terminals} | {net for net, _, _ in locked if isinstance(net, str)}
     guides = RouteGuides({} if guides is None else guides, records, nets, grid)
     unknown = set(priorities) - nets
     if unknown:
@@ -277,11 +323,11 @@ def route_plan(records, terminals, grid, priority, guides=None, report=None):
     attempted = set()
     while len(attempted) < 12:
         attempted.add(tuple(priorities))
-        router = Router(records, terminals, grid, guides)
+        router = Router(records, terminals, grid, guides, locked)
         try:
             router.connect(priorities)
             if report is not None:
-                report.update(router.report(terminals))
+                report.update(router.report(terminals if report_terminals is None else report_terminals))
             return router.segments()
         except Unroutable as error:
             priorities = [error.net, *(net for net in priorities if net != error.net)]

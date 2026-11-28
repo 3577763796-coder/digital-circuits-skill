@@ -52,3 +52,5 @@ jobs:
         run: python tests/smoke.py --jar Digital.jar ${{ matrix.mcp && '--mcp' || '' }}
       - name: Verify a hierarchical write pointer and injected faults
         run: python tests/complex.py --jar Digital.jar
+      - name: Verify selective wiring and subcircuit changes
+        run: python tests/edits.py --jar Digital.jar

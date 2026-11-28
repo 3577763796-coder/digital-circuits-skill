@@ -17,7 +17,8 @@ description: Build, edit, route, or verify hneemann/Digital logic simulator proj
 - Treat `.dig` as XML. Place components and get exact pin coordinates from Digital. Rotation, mirroring, select pins, parameters, and custom shapes can change their positions.
 - Group components along the signal flow and reserve channels for buses, clocks, and feedback. Emit wire endpoints at bends and junctions. Keep unrelated crossings independent. For a localized edit, preserve unrelated geometry and compare the resulting netlist.
 - For a dense sheet, name the functional zones and give critical nets preferred channels in `route --guides`. Request `--report`, trace the worst detour from its reported source to destination in the SVG, and compare another placement when it obscures the signal flow. Inspect shared clocks separately from point-to-point data paths.
-- Use the bundled commands for native inspection, routing a placed layout with no wires, and headless verification. Run them directly or through the optional MCP stdio server. Read the [workflow](references/workflow.md) or [中文操作说明](references/workflow.zh-CN.md) for the plan format and runnable examples.
+- Use the bundled commands for native inspection, ordinary-wire routing, and headless verification. Run them directly or through the optional MCP stdio server. Read the [workflow](references/workflow.md) or [中文操作说明](references/workflow.zh-CN.md) for runnable examples.
+- When changing a wired project, select the affected nets with `route --net` or `--replace-net` and use unique Digital labels to identify repeated instances in the plan. Save an inspection baseline before changing a child interface and run `verify --baseline` to locate affected instances. See [editing a project](references/edits.md) or [已有工程编辑](references/edits.zh-CN.md).
 
 ## Verify the deliverable
 
