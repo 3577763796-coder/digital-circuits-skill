@@ -49,6 +49,14 @@ def build_server(root, jar, java, nashorn, timeout):
         return run('inspect', [project_path(circuit), *engine, '--out', project_path(output)])
 
     @mcp.tool()
+    def package(circuit: str, output: str, include: list[str] | None = None) -> dict[str, str]:
+        """Archive resolved project files, then reopen the circuit after a clean extraction."""
+        args = [project_path(circuit), *engine, '--out', project_path(output)]
+        for path in include or []:
+            args.extend(['--include', path])
+        return run('package', args)
+
+    @mcp.tool()
     def read_spec(spec: str, output: str | None = None) -> dict[str, str]:
         """Read a text or PowerPoint specification, preserving slide and table context."""
         args = [project_path(spec)]
@@ -91,11 +99,12 @@ def build_server(root, jar, java, nashorn, timeout):
     def verify(circuit: str, plan: str | None = None, tests: str | None = None, svg: str | None = None,
                expect_tests: int | None = None, no_tunnels: bool = False,
                local_project: bool = False, strict: bool = False,
-               cycles: str | None = None, baseline: str | None = None) -> dict[str, str]:
+               cycles: str | None = None, baseline: str | None = None,
+               peripherals: str | None = None) -> dict[str, str]:
         """Run native Digital tests or a text test table, with optional net and subcircuit checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
-                           ('--baseline', baseline)]:
+                           ('--baseline', baseline), ('--peripherals', peripherals)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
         if expect_tests is not None:

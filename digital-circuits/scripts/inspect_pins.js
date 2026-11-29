@@ -1,5 +1,7 @@
 // Run using the JRE 8 Nashorn shell with Digital.jar on the Java class path.
-var CircuitLoader = Java.type('de.neemann.digital.cli.CircuitLoader');
+var Circuit = Java.type('de.neemann.digital.draw.elements.Circuit');
+var ElementLibrary = Java.type('de.neemann.digital.draw.library.ElementLibrary');
+var ShapeFactory = Java.type('de.neemann.digital.draw.shapes.ShapeFactory');
 var NetList = Java.type('de.neemann.digital.draw.model.NetList');
 var IdentityHashMap = Java.type('java.util.IdentityHashMap');
 var Keys = Java.type('de.neemann.digital.core.element.Keys');
@@ -56,8 +58,11 @@ function dependencies(circuit, sheet, library, root, seen, files, instances) {
     }
 }
 
-var loader = new CircuitLoader(String(arguments[0]), true);
-var circuit = loader.getCircuit();
+var input = Paths.get(String(arguments[0])).toRealPath();
+var root = arguments.length === 4 ? Paths.get(String(arguments[3])).toRealPath() : input.getParent();
+var library = new ElementLibrary();
+library.setRootFilePath(root.toFile());
+var circuit = Circuit.loadCircuit(input.toFile(), new ShapeFactory(library, true));
 var nets = new NetList(circuit);
 var netIds = new IdentityHashMap();
 var elements = [];
@@ -98,7 +103,7 @@ while (wireIterator.hasNext()) {
 }
 var files = Object.create(null);
 var instances = [];
-var root = Paths.get(String(arguments[0])).toRealPath().getParent();
-if (arguments.length === 3) dependencies(circuit, '', loader.getLibrary(), root, new IdentityHashMap(), files, instances);
+if (arguments.length >= 3 && String(arguments[2]) === '--project')
+    dependencies(circuit, '', library, root, new IdentityHashMap(), files, instances);
 var snapshot = {elements: elements, wires: wires, dependencies: files, instances: instances};
 Files.write(Paths.get(String(arguments[1])), new java.lang.String(JSON.stringify(snapshot, null, 2)).getBytes(UTF8));

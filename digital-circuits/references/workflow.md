@@ -39,6 +39,7 @@ In the wiring plan, a key names the intended `.dig` relative to the main circuit
 
 For advanced checks and their file formats, see [strict plans, routed paths and clock cycles](complex.md).
 To edit an already wired sheet, use [selective routing and dependency baselines](edits.md).
+For ZIP delivery or keyboard and display tests, see [project files and peripheral tests](projects.md).
 
 ## Optional MCP server
 
@@ -61,4 +62,4 @@ The host launches the local server over stdio. Use the configuration format your
 }
 ```
 
-Paths passed to tools are resolved from the configured `--root`. The server exposes `read_spec`, `check_interface`, `inspect`, `route` and `verify`. Each tool runs the corresponding CLI command described in these references.
+Paths passed to tools are resolved from the configured `--root`. The server exposes `read_spec`, `check_interface`, `inspect`, `route`, `verify` and `package`. Pass the JSON scenario with the `peripherals` option of `verify`.

@@ -11,7 +11,8 @@
 - Reads actual pin coordinates from Digital and routes ordinary wires for a circuit whose components are already placed. The router reports wire length, bends, and crossings.
 - Reads the finished circuit back into Digital and compares its electrical nets with the wiring plan. It flags open, split, or accidentally merged nets at specific pins.
 - Runs native Digital tests and imports TXT, TSV or CSV vectors with clock order and high-impedance values. On a mismatch, it reports the source line and signal.
-- Checks local subcircuit references, optionally enforces zero Tunnel components across the project, and exports an SVG.
+- Packages the subcircuits Digital resolves, configured HDL and ROM assets, and selected extra files. Reopens the ZIP in a clean directory to check its references.
+- Runs keyboard, RAM and framebuffer assertions in headless Digital. It also checks local references, optionally enforces zero Tunnel components, and exports an SVG.
 
 The skill guides design decisions such as module boundaries and component placement. The scripts handle pin inspection, routing, and verification. The workflow also calls for reopening a multi-file submission from a clean extraction directory.
 
@@ -50,11 +51,11 @@ python digital-circuits/scripts/digital_project.py verify path/to/main.dig \
   --jar path/to/Digital.jar --no-tunnels --svg circuit.svg
 ```
 
-Digital v0.31 is the reference version. Native pin and net inspection uses JDK 11+ source-file mode or Java 8 Nashorn. Standard simulation checks use Digital’s CLI. See [specifications, interfaces and test tables](digital-circuits/references/requirements.md) for the new commands, and the [workflow reference](digital-circuits/references/workflow.md) for routing.
+Digital v0.31 is the reference version. Native pin and net inspection uses JDK 11+ source-file mode or Java 8 Nashorn. Peripheral scenarios need a full JDK 11+. See [specifications and test tables](digital-circuits/references/requirements.md), [packaging and peripheral scenarios](digital-circuits/references/projects.md), and the [routing workflow](digital-circuits/references/workflow.md).
 
 ## Optional MCP tools
 
-With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `read_spec`, `check_interface`, `inspect`, `route`, and `verify`.
+With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `read_spec`, `check_interface`, `inspect`, `route`, `verify`, and `package`.
 
 ```sh
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt

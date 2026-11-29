@@ -50,9 +50,9 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
-def command(args, argv, cwd, allow_empty_tests=False):
+def command(args, argv, cwd, allow_empty_tests=False, encoding=None):
     result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                            encoding=locale.getpreferredencoding(False), errors='replace', timeout=args.timeout)
+                            encoding=encoding or locale.getpreferredencoding(False), errors='replace', timeout=args.timeout)
     if allow_empty_tests and result.returncode == 1 and 'no test cases given' in (
             result.stdout + '\n' + result.stderr).lower().splitlines():
         return ''
@@ -91,7 +91,7 @@ def nashorn_path(args, java):
     raise ValueError('Supply the real JRE 8 executable via --java, or point --nashorn to its lib/ext/nashorn.jar.')
 
 
-def inspect_native(args, circuit, project=False):
+def inspect_native(args, circuit, project=False, root=None):
     java = java_bin(args)
     jar = existing_file(args.jar)
     major = java_major(java, args.timeout)
@@ -106,12 +106,16 @@ def inspect_native(args, circuit, project=False):
         raise ValueError('Native inspection requires Java 8 with Nashorn or a JDK 11+.')
     with TemporaryDirectory(prefix='digital-pins-') as temporary:
         output = Path(temporary)/'pins.json'
+        mode = ['--project' if project else '--sheet', str(root or circuit.parent)]
         command(args, [java, '-Djava.awt.headless=true', '-cp', classpath,
-                       *entry, str(circuit), str(output), *(['--project'] if project else [])], circuit.parent)
+                       *entry, str(circuit), str(output), *mode], root or circuit.parent)
         snapshot = document(output)
     for file, ports in snapshot['dependencies'].items():
         dependency = existing_file(scoped_path(circuit.parent, file))
         snapshot['dependencies'][file] = {'sha256': digest(dependency), 'ports': ports}
+    if project:
+        from project_files import snapshot_assets
+        snapshot['assets'], snapshot['unresolved_assets'] = snapshot_assets(circuit, snapshot['dependencies'])
     return snapshot
 
 
@@ -127,6 +131,19 @@ def inspect(args):
         raise ValueError('The circuit changed during inspection. Inspect it again.')
     write_json(output, {'sha256': before, **snapshot})
     print(f'Pin coordinates and net IDs saved to {output}')
+
+
+def package(args):
+    from project_files import archive_project
+
+    main = existing_file(args.circuit)
+    output = absolute_path(args.out)
+    if output.suffix.lower() != '.zip' or output.exists():
+        raise ValueError('Use a new .zip output path.')
+    before = digest(main)
+    snapshot = inspect_native(args, main, project=True)
+    archive_project(main, output, {'sha256': before, **snapshot}, args.include,
+                    lambda circuit: inspect_native(args, circuit, project=True))
 
 
 def read_spec(args):
@@ -148,26 +165,18 @@ def check_interface(args):
             existing_file(args.tests) if args.tests else None)
 
 
-def local_project(main, no_tunnels):
-    root = main.parent
-    pending = [main]
-    seen = set()
-    while pending:
-        circuit = pending.pop()
-        if circuit in seen:
-            continue
-        seen.add(circuit)
+def local_project(main, snapshot, no_tunnels):
+    from project_files import require_assets
+
+    require_assets(snapshot)
+    sheets = {main, *(scoped_path(main.parent, name) for name in snapshot['dependencies'])}
+    for circuit in sorted(sheets) if no_tunnels else ():
         types = [n.text or '' for n in load_circuit(circuit).findall('./visualElements/visualElement/elementName')]
-        if no_tunnels and 'Tunnel' in types:
-            raise ValueError(f'{circuit.name}: found {types.count("Tunnel")} Tunnel element(s).')
-        for reference in (name for name in types if name.lower().endswith('.dig')):
-            candidates = {(parent/reference.replace('\\', '/')).resolve() for parent in (circuit.parent, root)}
-            found = [file for file in candidates if file.is_relative_to(root) and file.is_file()]
-            if len(found) != 1:
-                raise ValueError(f'{circuit.name}: expected one local subcircuit for {reference}, found {len(found)}.')
-            pending.append(found[0])
-    print(f'Local project: {len(seen)} reachable .dig file(s)' + (', zero tunnels.' if no_tunnels else '.'))
-    return seen
+        if 'Tunnel' in types:
+            raise ValueError(f'{circuit.relative_to(main.parent)}: found {types.count("Tunnel")} Tunnel element(s).')
+    print(f'Local project: {len(sheets)} reachable .dig file(s), {len(snapshot["assets"])} external file(s)'
+          + (', zero tunnels.' if no_tunnels else '.'))
+    return sheets
 
 
 def read_plan(path, allow_empty=False):
@@ -252,7 +261,7 @@ def check_nets(args, main, reachable):
             raise ValueError(f'Strict plan must name each reachable sheet once. Missing: {missing}. Extra: {extra}.')
     for file, terminals in plan.items():
         circuit = existing_file(scoped_path(main.parent, file))
-        records = inspect_native(args, circuit)['elements']
+        records = inspect_native(args, circuit, root=main.parent)['elements']
         expected_to_actual = {}
         actual_to_expected = {}
         covered = set()
@@ -291,10 +300,14 @@ def check_nets(args, main, reachable):
 
 
 def verify(args):
+    from project_files import require_assets, snapshot_assets
     from test_tables import TABLE_SUFFIXES, run_table
 
     main = existing_file(args.circuit)
-    load_circuit(main)
+    tree = load_circuit(main)
+    if args.strict and not args.plan:
+        raise ValueError('--strict requires a wiring --plan.')
+    current = None
     if args.baseline:
         baseline = document(existing_file(args.baseline))
         try:
@@ -307,9 +320,18 @@ def verify(args):
                                  + '. Check affected instances: ' + '; '.join(locations)) from error
             raise
         check_baseline(baseline, current, main.name)
-    if args.strict and not args.plan:
-        raise ValueError('--strict requires a wiring --plan.')
-    reachable = local_project(main, args.no_tunnels) if args.local_project or args.no_tunnels or args.strict else None
+        require_assets(current)
+    reachable = None
+    structure = args.local_project or args.no_tunnels or args.strict
+    if structure:
+        if current is None:
+            if any((element.text or '').lower().endswith('.dig') for element in
+                   tree.findall('./visualElements/visualElement/elementName')):
+                current = inspect_native(args, main, project=True)
+            else:
+                assets, unresolved = snapshot_assets(main, {})
+                current = {'dependencies': {}, 'assets': assets, 'unresolved_assets': unresolved}
+        reachable = local_project(main, current, args.no_tunnels)
     if args.plan:
         check_nets(args, main, reachable)
     java = [java_bin(args), '-Djava.awt.headless=true', '-cp', str(existing_file(args.jar)), 'CLI']
@@ -322,13 +344,16 @@ def verify(args):
         if external:
             tests.extend(['-tests', str(external)])
         output = command(args, tests, main.parent,
-                         allow_empty_tests=bool((args.cycles or args.strict or args.baseline) and not external))
+                         allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals)
+                                                and not external))
         count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
     if args.cycles:
         from cycle_tests import run_cycles
         run_cycles(java, main, document(existing_file(args.cycles)), args.timeout)
+    if args.peripherals:
+        run_peripherals(args, main)
     if args.svg:
         svg = absolute_path(args.svg)
         if svg.suffix.lower() != '.svg':
@@ -339,8 +364,19 @@ def verify(args):
         print(f'Digital validation passed ({count} test cases reported).')
     elif args.cycles:
         print('Digital validation passed (cycle assertions, zero regular test cases).')
+    elif args.peripherals:
+        print('Digital validation passed (peripheral scenarios, zero regular test cases).')
     else:
         print('Structural checks passed. No functional test cases ran.')
+
+
+def run_peripherals(args, main):
+    java = java_bin(args)
+    if java_major(java, args.timeout) < 11:
+        raise ValueError('Peripheral scenarios require a full JDK 11 or later. Set --java to its executable.')
+    spec = existing_file(args.peripherals)
+    command(args, [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
+                   str(SCRIPTS/'PeripheralTest.java'), str(main), str(spec)], main.parent, encoding='utf-8')
 
 
 def route(args):
@@ -446,7 +482,7 @@ def route(args):
 def parser():
     root = argparse.ArgumentParser(description=__doc__)
     operations = root.add_subparsers(dest='operation', required=True)
-    for task in (verify, inspect):
+    for task in (verify, inspect, package):
         sub = operations.add_parser(task.__name__)
         sub.add_argument('circuit')
         sub.add_argument('--jar', required=True)
@@ -454,7 +490,10 @@ def parser():
         sub.add_argument('--nashorn', help='Use the legacy Nashorn inspector with the given JAR')
         sub.add_argument('--timeout', default=30, type=float)
         sub.set_defaults(run=task)
-        if task is inspect:
+        if task is package:
+            sub.add_argument('--out', required=True)
+            sub.add_argument('--include', action='append', default=[], help='Extra project-relative file, repeat as needed')
+        elif task is inspect:
             sub.add_argument('--out', required=True)
         else:
             sub.add_argument('--local-project', action='store_true')
@@ -464,6 +503,7 @@ def parser():
             sub.add_argument('--baseline', help='Compare local dependency fingerprints and interfaces against a prior inspect result')
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
+            sub.add_argument('--peripherals', help='JSON keyboard, RAM and screen scenarios (JDK 11+)')
             sub.add_argument('--tests', help='External Digital test circuit or literal test table (.txt, .tsv, .csv)')
             sub.add_argument('--svg')
     sub = operations.add_parser('read-spec', help='Extract specification text, formulas and tables')

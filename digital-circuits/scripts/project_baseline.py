@@ -79,6 +79,13 @@ def instance_map(instances):
             for i in instances}
 
 
+def asset_signature(record):
+    if record is None:
+        return None
+    uses = Counter((use['sheet'], use['label'], use['kind'], use['reference']) for use in record['uses'])
+    return record['sha256'], uses
+
+
 def check_baseline(before, after, main):
     require_baseline(before)
     previous, current = before['dependencies'], after['dependencies']
@@ -96,6 +103,17 @@ def check_baseline(before, after, main):
                             f' to [{port_summary(new["ports"])}].')
         else:
             messages.append(f'{file}: fingerprint changed. Declared ports match. Review the subcircuit changes.')
+    if 'assets' in before:
+        old_assets, new_assets = before['assets'], after['assets']
+        for file in sorted(old_assets.keys() | new_assets.keys()):
+            old, new = old_assets.get(file), new_assets.get(file)
+            if asset_signature(old) == asset_signature(new):
+                continue
+            uses = [use for record in (old, new) if record for use in record['uses']]
+            locations = sorted({f'{use["sheet"]}: {use["label"] or use["kind"]} #{use["element"]}' for use in uses})
+            changed.update(use['sheet'] for use in uses)
+            action = 'added' if old is None else 'removed' if new is None else 'changed'
+            messages.append(f'{file}: external dependency {action}. Used by ' + '; '.join(locations) + '.')
     old_instances = instance_map(before['instances'])
     new_instances = instance_map(after['instances'])
     for key in old_instances.keys() & new_instances.keys():

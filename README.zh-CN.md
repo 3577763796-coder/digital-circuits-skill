@@ -11,7 +11,8 @@
 - 用 Digital 原生模型读取引脚坐标，为已摆放的元件布普通导线，并统计交叉、折点和线长。
 - 回读电路并与接线计划逐引脚核对，定位断线、同一信号分裂和不同信号误连。
 - 运行原生 Digital 测试，也可导入 TXT、TSV 或 CSV 测试向量，保留时钟顺序和高阻值。输出不符时报告原文件行号和端口。
-- 验证主电路引用的子电路，按需检查整个工程的 Tunnel 数量为零，并导出 SVG。
+- 按 Digital 实际解析的路径收集子图、已配置的 HDL、ROM 及指定附加文件，打包后在干净目录打开主图核对依赖。
+- 无界面验证键盘、RAM 和屏幕像素。也可检查本地引用、检查整个工程的 Tunnel 数量是否为零，并导出 SVG。
 
 AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、布线和验收。多文件提交包会从独立解压目录再次验证。
 
@@ -49,11 +50,11 @@ npx skills add https://github.com/3577763796-coder/digital-circuits-skill/tree/m
 python digital-circuits/scripts/digital_project.py verify .\path\to\main.dig --jar .\path\to\Digital.jar --no-tunnels --svg circuit.svg
 ```
 
-以 Digital v0.31 为参考版本。原生引脚和网表检查支持 JDK 11+，Java 8 可通过 Nashorn 运行。常规仿真检查走 Digital 的命令行。参见[规格读取、接口核对和文本测试](digital-circuits/references/requirements.zh-CN.md)及[接线计划与布线命令](digital-circuits/references/workflow.zh-CN.md)。
+以 Digital v0.31 为参考版本。原生引脚和网表检查支持 JDK 11+，Java 8 可通过 Nashorn 运行。外设测试需要完整 JDK 11+。参见[规格和文本测试](digital-circuits/references/requirements.zh-CN.md)、[工程打包和外设测试](digital-circuits/references/projects.zh-CN.md)及[接线计划与布线命令](digital-circuits/references/workflow.zh-CN.md)。
 
 ## 可选的 MCP 服务
 
-用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `read_spec`、`check_interface`、`inspect`、`route` 和 `verify`。
+用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `read_spec`、`check_interface`、`inspect`、`route`、`verify` 和 `package`。
 
 ```powershell
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt

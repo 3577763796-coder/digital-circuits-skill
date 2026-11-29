@@ -1,4 +1,3 @@
-import de.neemann.digital.cli.CircuitLoader;
 import de.neemann.digital.core.element.Keys;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.Pin;
@@ -10,6 +9,7 @@ import de.neemann.digital.draw.library.ElementLibrary;
 import de.neemann.digital.draw.library.ElementTypeDescriptionCustom;
 import de.neemann.digital.draw.model.Net;
 import de.neemann.digital.draw.model.NetList;
+import de.neemann.digital.draw.shapes.ShapeFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,11 +72,14 @@ public final class InspectPins {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 2 || args.length > 3) {
-            throw new IllegalArgumentException("Expected a .dig input and JSON output path.");
+        if (args.length < 2 || args.length > 4) {
+            throw new IllegalArgumentException("Expected an input, output, optional mode and library root.");
         }
-        CircuitLoader loader = new CircuitLoader(args[0], true);
-        Circuit circuit = loader.getCircuit();
+        Path input = Path.of(args[0]).toRealPath();
+        Path root = args.length == 4 ? Path.of(args[3]).toRealPath() : input.getParent();
+        ElementLibrary library = new ElementLibrary();
+        library.setRootFilePath(root.toFile());
+        Circuit circuit = Circuit.loadCircuit(input.toFile(), new ShapeFactory(library, true));
         NetList nets = new NetList(circuit);
         Map<Net, Integer> netIds = new IdentityHashMap<>();
         JSONArray elements = new JSONArray();
@@ -109,9 +112,8 @@ public final class InspectPins {
                     .put("net", wireNets.getOrDefault(wire, -1)));
         JSONObject files = new JSONObject();
         JSONArray instances = new JSONArray();
-        if (args.length == 3)
-            dependencies(circuit, "", loader.getLibrary(), Path.of(args[0]).toRealPath().getParent(),
-                         new IdentityHashMap<>(), files, instances);
+        if (args.length >= 3 && args[2].equals("--project"))
+            dependencies(circuit, "", library, root, new IdentityHashMap<>(), files, instances);
         JSONObject snapshot = new JSONObject().put("elements", elements).put("wires", wires)
                 .put("dependencies", files).put("instances", instances);
         Files.writeString(Path.of(args[1]), snapshot.toString(2) + "\n", StandardCharsets.UTF_8);

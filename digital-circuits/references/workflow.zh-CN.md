@@ -57,4 +57,4 @@ python scripts/digital_project.py verify "$main" --jar "$jar" --java "$java" --p
 
 用 Python 3.10+ 安装 `scripts/requirements-mcp.txt`，让宿主以 stdio 启动本地 `scripts/mcp_server.py`。参数 `--root` 指向工程目录，`--jar` 指向 Digital.jar，`--java` 可选择 Java。工具的文件路径以 `--root` 为基准。
 
-宿主使用 `mcpServers` JSON 时，可参考[英文配置示例](workflow.md#optional-mcp-server)。MCP 提供 `read_spec`、`check_interface`、`inspect`、`route` 和 `verify`。其中 `verify` 的 `tests` 参数也接受[文本测试表](requirements.zh-CN.md#运行文本测试向量)。每个工具运行相应的命令行脚本。
+宿主使用 `mcpServers` JSON 时，可参考[英文配置示例](workflow.md#optional-mcp-server)。MCP 提供 `read_spec`、`check_interface`、`inspect`、`route`、`verify` 和 `package`。其中 `verify` 的 `tests` 参数接受[文本测试表](requirements.zh-CN.md#运行文本测试向量)，`peripherals` 参数接受[外设场景](projects.zh-CN.md#测试键盘ram-和屏幕)。

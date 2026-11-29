@@ -14,7 +14,7 @@ description: Build, edit, route, or verify hneemann/Digital logic simulator proj
 
 ## Generate or edit
 
-- Reuse suitable starter subcircuits. Package a multi-file project with its main `.dig` and all referenced subcircuits. Enforce ordinary wiring in each reachable circuit when the task requires it.
+- Reuse suitable starter subcircuits. For multi-file delivery, use `package` to collect the main `.dig`, the subcircuits Digital actually resolves, and configured HDL and auto-reload ROM files. Keep their relative paths. Enforce ordinary wiring in each reachable circuit when the task requires it.
 - Treat `.dig` as XML. Place components and get exact pin coordinates from Digital. Rotation, mirroring, select pins, parameters, and custom shapes can change their positions.
 - Group components along the signal flow and reserve channels for buses, clocks, and feedback. Emit wire endpoints at bends and junctions. Keep unrelated crossings independent. For a localized edit, preserve unrelated geometry and compare the resulting netlist.
 - For a dense sheet, name the functional zones and give critical nets preferred channels in `route --guides`. Request `--report`, trace the worst detour from its reported source to destination in the SVG, and compare another placement when it obscures the signal flow. Inspect shared clocks separately from point-to-point data paths.
@@ -26,6 +26,7 @@ description: Build, edit, route, or verify hneemann/Digital logic simulator proj
 1. Read the circuit back into Digital. Compare planned pin groups to actual electrical nets to catch open pins, split nets, and unintended joins. Export SVG when placement or readability needs checking.
 2. Run the supplied tests. Pass literal TXT, TSV or CSV vectors to `verify --tests` with their original signal names, row order and high-impedance values. When the task has no tests, derive expected results independently from the requirements. Choose edge cases that fit the circuit, such as branch outcomes, reset, enable, timing or wraparound.
 3. Each test can use `program(...)` to load its own machine words into program ROM. Check the HEX word width, byte order, and addresses. Preserve supplied expected outputs and check the simulator exit status and test count.
-4. For a multi-file delivery, extract into a clean directory and rerun from the main file. Report the entry file, actual test results, and any limitation that affects use.
+4. For keyboard, RAM or screen behavior, use `verify --peripherals` with independent expected values. Supply key events and clock steps, then check memory addresses and pixel coordinates.
+5. Run functional tests from a clean extraction of the delivery. `package` already reopens the project to check its references. Report the entry file and the tests actually run. See [packaging and peripheral scenarios](references/projects.md) or [中文说明](references/projects.zh-CN.md).
 
 For a complete project plan, use `verify --plan plan.json --strict`. Declare intentionally unused pins with `"net": null` from the design intent. Keep partial-plan checks for local edits. For single-clock state, supply independent expected values with `--cycles cycles.json`. Exercise consecutive transactions, a held or disabled write, address wrap, and reset during a write when the design has a reset. A test wrapper can expose internal states and peripheral handshakes as ports. See the [formats and examples](references/complex.md) or [中文示例](references/complex.zh-CN.md).
