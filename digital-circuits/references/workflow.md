@@ -10,7 +10,7 @@ Run the paths below from the skill folder. Use Python 3.9+ and a local Digital.j
 python scripts/digital_project.py verify /project/main.dig --jar /Digital/Digital.jar --no-tunnels --svg /project/circuit.svg
 ```
 
-`--no-tunnels` checks the main file and its reachable local subcircuits. `--local-project` checks local references. Use `--expect-tests N` for a known number of passing test cases, and `--tests` for a separate Digital circuit with test cases. The basic simulation command also works directly as `java -cp /Digital/Digital.jar CLI test /project/main.dig -verbose`.
+`--no-tunnels` checks the main file and its reachable local subcircuits. `--local-project` checks local references. Use `--expect-tests N` for a known number of passing test cases, and `--tests` for a separate Digital test circuit or a [literal test table](requirements.md#run-literal-vectors). The basic simulation command also works directly as `java -cp /Digital/Digital.jar CLI test /project/main.dig -verbose`.
 
 On a Windows environment where `java -version` works but Digital times out during Java preferences initialization, test the command in the regular local environment with the permissions provided by the host. Use `--timeout` for the per-command time limit.
 
@@ -61,4 +61,4 @@ The host launches the local server over stdio. Use the configuration format your
 }
 ```
 
-Paths passed to tools are resolved from the configured `--root`. The server exposes `inspect` with `circuit` and `output`, `route` with `layout`, `pins`, `plan` and `output`, and `verify` with `circuit` and optional test, plan, and SVG arguments. It runs the same CLI as the terminal workflow.
+Paths passed to tools are resolved from the configured `--root`. The server exposes `read_spec`, `check_interface`, `inspect`, `route` and `verify`. Each tool runs the corresponding CLI command described in these references.

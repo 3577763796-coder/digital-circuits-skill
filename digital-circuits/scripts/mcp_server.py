@@ -49,6 +49,23 @@ def build_server(root, jar, java, nashorn, timeout):
         return run('inspect', [project_path(circuit), *engine, '--out', project_path(output)])
 
     @mcp.tool()
+    def read_spec(spec: str, output: str | None = None) -> dict[str, str]:
+        """Read a text or PowerPoint specification, preserving slide and table context."""
+        args = [project_path(spec)]
+        if output is not None:
+            args.extend(['--out', project_path(output)])
+        return run('read-spec', args)
+
+    @mcp.tool()
+    def check_interface(circuit: str, interface: str | None = None, tests: str | None = None) -> dict[str, str]:
+        """Compare declared Digital ports against expected JSON ports or literal test columns."""
+        args = [project_path(circuit)]
+        for flag, path in [('--interface', interface), ('--tests', tests)]:
+            if path is not None:
+                args.extend([flag, project_path(path)])
+        return run('check-interface', args)
+
+    @mcp.tool()
     def route(layout: str, plan: str, output: str, pins: str | None = None, grid: int = 20,
               circuit_key: str | None = None, priority: list[str] | None = None,
               guides: str | None = None, report: str | None = None, nets: list[str] | None = None,
@@ -75,7 +92,7 @@ def build_server(root, jar, java, nashorn, timeout):
                expect_tests: int | None = None, no_tunnels: bool = False,
                local_project: bool = False, strict: bool = False,
                cycles: str | None = None, baseline: str | None = None) -> dict[str, str]:
-        """Run Digital tests, with optional net comparison, subcircuit checks, and SVG export."""
+        """Run native Digital tests or a text test table, with optional net and subcircuit checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
                            ('--baseline', baseline)]:

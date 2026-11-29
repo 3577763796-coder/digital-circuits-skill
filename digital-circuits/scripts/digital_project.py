@@ -15,6 +15,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from xml.etree import ElementTree as ET
+from zipfile import BadZipFile
 
 from project_baseline import affected, changed_files, check_baseline, check_route_snapshot, digest, scoped_path
 
@@ -126,6 +127,25 @@ def inspect(args):
         raise ValueError('The circuit changed during inspection. Inspect it again.')
     write_json(output, {'sha256': before, **snapshot})
     print(f'Pin coordinates and net IDs saved to {output}')
+
+
+def read_spec(args):
+    from read_spec import read_spec as extract
+
+    result = extract(existing_file(args.spec))
+    if args.out:
+        absolute_path(args.out).write_text(result, encoding='utf-8')
+    else:
+        print(result, end='' if result.endswith('\n') else '\n')
+
+
+def check_interface(args):
+    from project_interface import check_interface as compare
+
+    circuit = existing_file(args.circuit)
+    load_circuit(circuit)
+    compare(circuit, document(existing_file(args.interface)) if args.interface else None,
+            existing_file(args.tests) if args.tests else None)
 
 
 def local_project(main, no_tunnels):
@@ -271,6 +291,8 @@ def check_nets(args, main, reachable):
 
 
 def verify(args):
+    from test_tables import TABLE_SUFFIXES, run_table
+
     main = existing_file(args.circuit)
     load_circuit(main)
     if args.baseline:
@@ -291,12 +313,17 @@ def verify(args):
     if args.plan:
         check_nets(args, main, reachable)
     java = [java_bin(args), '-Djava.awt.headless=true', '-cp', str(existing_file(args.jar)), 'CLI']
-    tests = [*java, 'test', str(main), '-verbose']
-    if args.tests:
-        tests.extend(['-tests', str(existing_file(args.tests))])
-    output = command(args, tests, main.parent,
-                     allow_empty_tests=bool((args.cycles or args.strict or args.baseline) and not args.tests))
-    count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
+    external = existing_file(args.tests) if args.tests else None
+    if external and external.suffix.lower() in TABLE_SUFFIXES:
+        run_table(java, main, external, args.timeout)
+        count = 1
+    else:
+        tests = [*java, 'test', str(main), '-verbose']
+        if external:
+            tests.extend(['-tests', str(external)])
+        output = command(args, tests, main.parent,
+                         allow_empty_tests=bool((args.cycles or args.strict or args.baseline) and not external))
+        count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
     if args.cycles:
@@ -437,8 +464,17 @@ def parser():
             sub.add_argument('--baseline', help='Compare local dependency fingerprints and interfaces against a prior inspect result')
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
-            sub.add_argument('--tests', help='Optional separate Digital circuit file containing the test cases')
+            sub.add_argument('--tests', help='External Digital test circuit or literal test table (.txt, .tsv, .csv)')
             sub.add_argument('--svg')
+    sub = operations.add_parser('read-spec', help='Extract specification text, formulas and tables')
+    sub.add_argument('spec')
+    sub.add_argument('--out', help='Write the extracted text as UTF-8')
+    sub.set_defaults(run=read_spec)
+    sub = operations.add_parser('check-interface', help='Compare top-level ports with an expected interface and test header')
+    sub.add_argument('circuit')
+    sub.add_argument('--interface', help='JSON list of expected ports under the ports key')
+    sub.add_argument('--tests', help='Text test table whose header must match the circuit')
+    sub.set_defaults(run=check_interface)
     sub = operations.add_parser('route')
     sub.add_argument('circuit')
     sub.add_argument('--pins')
@@ -463,6 +499,6 @@ if __name__ == '__main__':
     options = parser().parse_args()
     try:
         options.run(options)
-    except (ValueError, OSError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as error:
+    except (ValueError, OSError, KeyError, ET.ParseError, BadZipFile, subprocess.TimeoutExpired) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

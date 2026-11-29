@@ -54,3 +54,5 @@ jobs:
         run: python tests/complex.py --jar Digital.jar
       - name: Verify selective wiring and subcircuit changes
         run: python tests/edits.py --jar Digital.jar
+      - name: Verify specifications, interfaces and imported test tables
+        run: python tests/requirements.py --jar Digital.jar

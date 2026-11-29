@@ -1,14 +1,15 @@
 ---
 name: digital-circuits
-description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, Digital circuit labs, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 数字电路实验、普通导线布线和命令行验收。
+description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 ---
 
 # Digital circuits
 
 ## Establish the design
 
-- Read the brief, starter `.dig` files, subcircuits, program data, and expected outputs. Take filenames, hierarchy, component restrictions, and wiring style from the current task. Inspect circuit diagrams and bit-field tables when they matter.
-- Record inputs, outputs, widths, initial values, active levels, clock edges, and reset and enable priorities. For an instruction set, include the fields, immediate extension, target address, and register write conditions. Resolve missing details against the lecture, starter circuit, and tests. State any choice that affects behavior.
+- Take requirements from the user's request and any supplied specification. Record port names, directions and widths. Capture the behavior that applies, such as active levels, clock edges, reset priority and instruction fields. Take filenames, hierarchy, component restrictions and wiring style from the task.
+- For a PowerPoint specification, use `read-spec` to retain slide numbers, editable equations and table cells. Review the original diagram or equation when its layout conveys signal direction, bit order or width.
+- When a specification or test table defines an interface, run `check-interface` on the starter or placed circuit before routing. Use a port list with source locations and include the actual test table when present. Reconcile discrepancies using the explicit requirements and tested behavior. Preserve required interface labels and confirm bus order before wiring an adapter. See [specifications and test tables](references/requirements.md) or [中文说明](references/requirements.zh-CN.md).
 - Keep a pin-level plan with stable instance and signal names. Confirm actual pin names, directions, widths, and drivers. For tri-state or bidirectional buses, check which devices can drive each state.
 
 ## Generate or edit
@@ -23,10 +24,8 @@ description: Build, edit, route, or verify hneemann/Digital logic simulator proj
 ## Verify the deliverable
 
 1. Read the circuit back into Digital. Compare planned pin groups to actual electrical nets to catch open pins, split nets, and unintended joins. Export SVG when placement or readability needs checking.
-2. Run the supplied tests, then cover task-specific edge cases. Check taken and not-taken branches and inputs that distinguish signed and unsigned comparisons when relevant. For sequential circuits, check reset, enable, edge timing, and wraparound.
+2. Run the supplied tests. Pass literal TXT, TSV or CSV vectors to `verify --tests` with their original signal names, row order and high-impedance values. When the task has no tests, derive expected results independently from the requirements. Choose edge cases that fit the circuit, such as branch outcomes, reset, enable, timing or wraparound.
 3. Each test can use `program(...)` to load its own machine words into program ROM. Check the HEX word width, byte order, and addresses. Preserve supplied expected outputs and check the simulator exit status and test count.
 4. For a multi-file delivery, extract into a clean directory and rerun from the main file. Report the entry file, actual test results, and any limitation that affects use.
 
 For a complete project plan, use `verify --plan plan.json --strict`. Declare intentionally unused pins with `"net": null` from the design intent. Keep partial-plan checks for local edits. For single-clock state, supply independent expected values with `--cycles cycles.json`. Exercise consecutive transactions, a held or disabled write, address wrap, and reset during a write when the design has a reset. A test wrapper can expose internal states and peripheral handshakes as ports. See the [formats and examples](references/complex.md) or [中文示例](references/complex.zh-CN.md).
-
-One prior regression used `lab07_sub.dig` with seven subcircuits, ordinary wiring, and 14 tests. For a new project, use its own requirements and expected results.

@@ -102,14 +102,20 @@ async def mcp_smoke(folder, java, jar):
     async with stdio_client(parameters) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
-            assert {tool.name for tool in (await session.list_tools()).tools} == {'inspect', 'route', 'verify'}
+            assert {tool.name for tool in (await session.list_tools()).tools} == {
+                'read_spec', 'check_interface', 'inspect', 'route', 'verify'}
+            (folder/'spec.md').write_text('Compute A AND B.', encoding='utf-8')
+            (folder/'vectors.txt').write_text('A B Y\n0 1 0\n1 1 1\n', encoding='utf-8')
             calls = [
+                ('read_spec', {'spec': 'spec.md', 'output': 'extracted.md'}),
+                ('check_interface', {'circuit': 'layout.dig', 'tests': 'vectors.txt'}),
                 ('inspect', {'circuit': 'layout.dig', 'output': 'pins.json'}),
                 ('route', {'layout': 'layout.dig', 'pins': 'pins.json', 'plan': 'plan.json', 'output': 'and_gate.dig',
                            'guides': 'guides.json', 'report': 'routing.json'}),
                 ('verify', {'circuit': 'and_gate.dig', 'plan': 'plan.json', 'no_tunnels': True,
                             'expect_tests': 1, 'svg': 'and_gate.svg', 'strict': True, 'cycles': 'cycles.json',
                             'baseline': 'pins.json'}),
+                ('verify', {'circuit': 'and_gate.dig', 'tests': 'vectors.txt', 'expect_tests': 1}),
                 ('route', {'layout': 'and_gate.dig', 'plan': 'plan.json', 'output': 'revised.dig',
                            'replace_nets': ['Y']}),
             ]
