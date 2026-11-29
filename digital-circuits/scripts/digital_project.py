@@ -92,6 +92,8 @@ def nashorn_path(args, java):
 
 
 def inspect_native(args, circuit, project=False, root=None):
+    circuit = circuit.resolve()
+    root = root.resolve() if root else circuit.parent
     java = java_bin(args)
     jar = existing_file(args.jar)
     major = java_major(java, args.timeout)
@@ -106,9 +108,9 @@ def inspect_native(args, circuit, project=False, root=None):
         raise ValueError('Native inspection requires Java 8 with Nashorn or a JDK 11+.')
     with TemporaryDirectory(prefix='digital-pins-') as temporary:
         output = Path(temporary)/'pins.json'
-        mode = ['--project' if project else '--sheet', str(root or circuit.parent)]
+        mode = ['--project' if project else '--sheet', str(root)]
         command(args, [java, '-Djava.awt.headless=true', '-cp', classpath,
-                       *entry, str(circuit), str(output), *mode], root or circuit.parent)
+                       *entry, str(circuit), str(output), *mode], root)
         snapshot = document(output)
     for file, ports in snapshot['dependencies'].items():
         dependency = existing_file(scoped_path(circuit.parent, file))
