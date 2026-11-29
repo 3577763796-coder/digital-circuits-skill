@@ -30,8 +30,15 @@ function ports(circuit) {
     return result;
 }
 
-function dependencies(circuit, sheet, library, root, seen, files, instances) {
-    if (seen.put(circuit, true) !== null) return;
+function dependencies(circuit, sheet, library, root, stock, parent, active, files, stockFiles, instances) {
+    if (parent.length >= 128 || active.put(circuit, true) !== null)
+        throw new Error('Recursive circuit at ' + parent.join('/'));
+    var labels = Object.create(null);
+    var siblings = circuit.getElements().iterator();
+    while (siblings.hasNext()) {
+        var sibling = String(siblings.next().getElementAttributes().getLabel());
+        labels[sibling] = (labels[sibling] || 0) + 1;
+    }
     var entries = circuit.getElements().iterator();
     var index = -1;
     while (entries.hasNext()) {
@@ -42,9 +49,13 @@ function dependencies(circuit, sheet, library, root, seen, files, instances) {
         var custom = library.getElementType(kind);
         if (!(custom instanceof Custom)) continue;
         var path = custom.getFile().getCanonicalFile().toPath();
-        if (!path.startsWith(root)) throw new Error('Dependency is outside the circuit directory: ' + path);
-        var file = String(root.relativize(path)).replace(/\\/g, '/');
-        if (!Object.prototype.hasOwnProperty.call(files, file)) files[file] = ports(custom.getCircuit());
+        var local = path.startsWith(root);
+        var standard = !local && path.startsWith(stock);
+        if (!local && !standard) throw new Error('Dependency is outside the circuit directory: ' + path);
+        var key = String((standard ? stock : root).relativize(path)).replace(/\\/g, '/');
+        var file = standard ? '@digital-lib/' + key : key;
+        var signatures = standard ? stockFiles : files;
+        if (!Object.prototype.hasOwnProperty.call(signatures, key)) signatures[key] = ports(custom.getCircuit());
         var child = custom.getResolvedCircuit(element.getElementAttributes());
         var pins = [];
         var entriesPins = element.getPins().iterator();
@@ -52,10 +63,15 @@ function dependencies(circuit, sheet, library, root, seen, files, instances) {
             var pin = entriesPins.next();
             pins.push([String(pin.getName()), String(pin.getDirection()), point(pin.getPos().sub(element.getPos()))]);
         }
-        instances.push({sheet: sheet, element: index, file: file, label: String(element.getElementAttributes().getLabel()),
-            pos: point(element.getPos()), ports: ports(child), pins: pins});
-        dependencies(child, file, library, root, seen, files, instances);
+        var label = String(element.getElementAttributes().getLabel());
+        var position = point(element.getPos());
+        var instancePath = parent.concat(label && labels[label] === 1 ? label : '#' + index + '@' + position.join(','));
+        instances.push({sheet: sheet, element: index, file: file, label: label,
+            pos: position, instance_path: instancePath, parameters: String(element.getElementAttributes().get(Keys.GENERIC)),
+            ports: ports(child), pins: pins});
+        dependencies(child, file, library, root, stock, instancePath, active, files, stockFiles, instances);
     }
+    active.remove(circuit);
 }
 
 var input = Paths.get(String(arguments[0])).toRealPath();
@@ -102,8 +118,11 @@ while (wireIterator.hasNext()) {
     wires.push({a: point(wire.p1), b: point(wire.p2), net: wireNets.containsKey(wire) ? Number(wireNets.get(wire)) : -1});
 }
 var files = Object.create(null);
+var stockFiles = Object.create(null);
+var stock = ElementLibrary.getLibPath().getCanonicalFile().toPath();
 var instances = [];
 if (arguments.length >= 3 && String(arguments[2]) === '--project')
-    dependencies(circuit, '', library, root, new IdentityHashMap(), files, instances);
-var snapshot = {elements: elements, wires: wires, dependencies: files, instances: instances};
+    dependencies(circuit, '', library, root, stock, [], new IdentityHashMap(), files, stockFiles, instances);
+var snapshot = {elements: elements, wires: wires, dependencies: files, instances: instances,
+    library_dependencies: stockFiles, library_root: String(stock)};
 Files.write(Paths.get(String(arguments[1])), new java.lang.String(JSON.stringify(snapshot, null, 2)).getBytes(UTF8));

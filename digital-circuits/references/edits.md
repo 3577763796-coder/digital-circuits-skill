@@ -24,6 +24,8 @@ The candidate keeps unselected wire segments in place, then compares the native 
 
 Run the affected behavioral tests on the candidate. In a hierarchy, test from the top sheet after applying the candidate to a project copy with the original subcircuit filenames.
 
+Use the candidate file name as the plan key when verifying the edited main circuit. Put a clean extraction outside the source project tree so Digital does not discover duplicate subcircuit names. Snapshots include nested instance paths, parameter expressions and effective ports.
+
 ## Check dependency changes
 
 `inspect main.dig --jar Digital.jar --out accepted.json` records every resolved local subcircuit's SHA-256, port declarations, and the effective ports and pin geometry of its instances. Keep this snapshot with the plan it describes.

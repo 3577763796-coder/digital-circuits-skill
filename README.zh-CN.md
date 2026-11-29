@@ -8,11 +8,11 @@
 
 - 从项目规格提取信息，保留 PowerPoint 公式与表格行。布线前对照规格接口、测试表头和现有端口。
 - 根据用户需求和已有电路整理引脚级接线计划，明确位宽、时钟沿和复位行为。
-- 用 Digital 原生模型读取引脚坐标，为已摆放的元件布普通导线，并统计交叉、折点和线长。
-- 回读电路并与接线计划逐引脚核对，定位断线、同一信号分裂和不同信号误连。
+- 查询原生元件，根据元件和端点描述直接生成可编辑的分层 `.dig`。见[建图格式](digital-circuits/references/build.zh-CN.md)。
+- 用普通导线布线，回读 Digital 的实际网络。即使没有测试表，预检也会检查模型创建、端口位宽和明确的普通驱动冲突。
 - 运行原生 Digital 测试，也可导入 TXT、TSV 或 CSV 测试向量，保留时钟顺序和高阻值。输出不符时报告原文件行号和端口。
-- 按 Digital 实际解析的路径收集子图、已配置的 HDL、ROM 及指定附加文件，打包后在干净目录打开主图核对依赖。
-- 无界面验证键盘、RAM 和屏幕像素。也可检查本地引用、检查整个工程的 Tunnel 数量是否为零，并导出 SVG。
+- 按 Digital 的解析结果打包工程子图、HDL 和启动固件。ZIP 记录所需的 Digital 安装库，并在干净目录重新打开。
+- 无界面验证键盘、RAM、屏幕像素和具名信号，支持限拍运行与 JSON 时钟轨迹。
 
 AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、布线和验收。多文件提交包会从独立解压目录再次验证。
 
@@ -54,7 +54,7 @@ python digital-circuits/scripts/digital_project.py verify .\path\to\main.dig --j
 
 ## 可选的 MCP 服务
 
-用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `read_spec`、`check_interface`、`inspect`、`route`、`verify` 和 `package`。
+用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `read_spec`、`check_interface`、`catalog`、`build`、`inspect`、`route`、`preflight`、`verify` 和 `package`。原生模型工具和建图需要完整的 JDK 11 或更新版本。
 
 ```powershell
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt
@@ -64,6 +64,8 @@ python digital-circuits/scripts/mcp_server.py --root C:/project --jar C:/Digital
 宿主配置示例见 [MCP 配置说明](digital-circuits/references/workflow.zh-CN.md#mcp-配置)。
 
 ## 实测案例
+
+[建图回归](tests/priority.py) 穷举生成的分层减法器的全部 256 组输入，并验证电气故障、干净解压后的启动固件与 Digital 安装库依赖。
 
 用随附脚本重新布线的 CPU 实验包含七个子电路，236 个计划引脚连接一致，14 组 Digital 测试全部通过。键盘到屏幕实验沿用同一流程，并用单独的无界面测试脚本验证了 95 个可打印 ASCII 字符和 128×8 显存的像素输出。
 

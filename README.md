@@ -8,11 +8,11 @@
 
 - Reads project specifications, including PowerPoint equations and table rows. Compares expected ports and test headers with an existing circuit before routing.
 - Guides an agent from a request or starter files to a pin-level wiring plan with explicit signal widths, clock edges, and reset behavior.
-- Reads actual pin coordinates from Digital and routes ordinary wires for a circuit whose components are already placed. The router reports wire length, bends, and crossings.
-- Reads the finished circuit back into Digital and compares its electrical nets with the wiring plan. It flags open, split, or accidentally merged nets at specific pins.
+- Lists native components and builds editable, hierarchical `.dig` projects from named components and pin endpoints. See the [build format](digital-circuits/references/build.md).
+- Routes ordinary wires and reads the finished nets back into Digital. Preflight also checks model construction, port widths and definite driver conflicts, even without test vectors.
 - Runs native Digital tests and imports TXT, TSV or CSV vectors with clock order and high-impedance values. On a mismatch, it reports the source line and signal.
-- Packages the subcircuits Digital resolves, configured HDL and ROM assets, and selected extra files. Reopens the ZIP in a clean directory to check its references.
-- Runs keyboard, RAM and framebuffer assertions in headless Digital. It also checks local references, optionally enforces zero Tunnel components, and exports an SVG.
+- Packages project subcircuits, configured HDL and startup firmware. Records installed library requirements in the ZIP and reopens a clean extraction.
+- Runs keyboard, RAM, framebuffer and named-signal assertions in headless Digital, including bounded clock runs and JSON traces.
 
 The skill guides design decisions such as module boundaries and component placement. The scripts handle pin inspection, routing, and verification. The workflow also calls for reopening a multi-file submission from a clean extraction directory.
 
@@ -55,7 +55,7 @@ Digital v0.31 is the reference version. Native pin and net inspection uses JDK 1
 
 ## Optional MCP tools
 
-With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `read_spec`, `check_interface`, `inspect`, `route`, `verify`, and `package`.
+With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `read_spec`, `check_interface`, `catalog`, `build`, `inspect`, `route`, `preflight`, `verify`, and `package`. Native model tools and building require a full JDK 11 or later.
 
 ```sh
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt
@@ -69,3 +69,5 @@ See the [MCP setup example](digital-circuits/references/workflow.md#optional-mcp
 The included scripts rebuilt the ordinary-wire version of a CPU lab with seven subcircuits, verified 236 planned pin connections, and passed all 14 Digital tests. The same workflow was used on a keyboard-to-display lab, with an additional headless harness that checked all 95 printable ASCII glyphs and compared the 128×8 framebuffer pixel by pixel.
 
 The [smoke test](tests/smoke.py) builds the same AND gate through the CLI and optional MCP interface. The [GitHub Actions matrix](.github/workflows/smoke-test.yml) covers Windows, macOS, and Linux plus Java 8, 11, and 21.
+
+The [construction regression](tests/priority.py) exhausts all 256 inputs of a generated hierarchical subtractor and checks electrical failure cases, startup firmware after extraction, and installed library requirements.

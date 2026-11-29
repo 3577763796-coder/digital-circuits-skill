@@ -49,6 +49,24 @@ def build_server(root, jar, java, nashorn, timeout):
         return run('inspect', [project_path(circuit), *engine, '--out', project_path(output)])
 
     @mcp.tool()
+    def catalog(part: str | None = None, output: str | None = None) -> dict[str, str]:
+        """List native component types or show one type's attributes and default pins."""
+        args = [*([part] if part is not None else []), *engine, '--root', str(root)]
+        if output is not None:
+            args.extend(['--out', project_path(output)])
+        return run('catalog', args)
+
+    @mcp.tool()
+    def build(spec: str, output: str) -> dict[str, str]:
+        """Create editable ordinary-wire Digital sheets from named components and pin endpoints."""
+        return run('build', [project_path(spec), '--out', project_path(output), *engine])
+
+    @mcp.tool()
+    def preflight(circuit: str) -> dict[str, str]:
+        """Build the native simulation model and check definite driver conflicts."""
+        return run('preflight', [project_path(circuit), *engine])
+
+    @mcp.tool()
     def package(circuit: str, output: str, include: list[str] | None = None) -> dict[str, str]:
         """Archive resolved project files, then reopen the circuit after a clean extraction."""
         args = [project_path(circuit), *engine, '--out', project_path(output)]
@@ -100,11 +118,12 @@ def build_server(root, jar, java, nashorn, timeout):
                expect_tests: int | None = None, no_tunnels: bool = False,
                local_project: bool = False, strict: bool = False,
                cycles: str | None = None, baseline: str | None = None,
-               peripherals: str | None = None) -> dict[str, str]:
+               peripherals: str | None = None, preflight: bool = False,
+               trace_out: str | None = None) -> dict[str, str]:
         """Run native Digital tests or a text test table, with optional net and subcircuit checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
-                           ('--baseline', baseline), ('--peripherals', peripherals)]:
+                           ('--baseline', baseline), ('--peripherals', peripherals), ('--trace-out', trace_out)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
         if expect_tests is not None:
@@ -115,6 +134,8 @@ def build_server(root, jar, java, nashorn, timeout):
             args.append('--local-project')
         if strict:
             args.append('--strict')
+        if preflight:
+            args.append('--preflight')
         return run('verify', args)
 
     return mcp

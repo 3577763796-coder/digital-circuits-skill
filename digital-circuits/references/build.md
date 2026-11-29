@@ -1,0 +1,37 @@
+# Build from named components
+
+Use a full JDK 11 or later. Run these commands from the skill folder or use the absolute script path.
+
+```sh
+python scripts/digital_project.py catalog --jar Digital.jar
+python scripts/digital_project.py catalog Sub --jar Digital.jar
+python scripts/digital_project.py build design.json --out new-project --jar Digital.jar
+python scripts/digital_project.py verify new-project/main.dig --preflight --tests expected.txt --jar Digital.jar
+```
+
+The catalog shows Digital's attribute names and default pin names. A setting such as multiplexer selector width or splitter mapping can change the real pins. Build reads the configured pins from Digital before routing. For a custom subcircuit already on disk, pass its project directory to `catalog --root` and inspect its top-level interface separately.
+
+```json
+{
+  "main": "main.dig",
+  "sheets": {
+    "main.dig": {
+      "components": {
+        "A": {"type": "In", "attributes": {"Bits": 1}},
+        "inv": {"type": "Not"},
+        "Y": {"type": "Out", "attributes": {"Bits": 1}}
+      },
+      "nets": {
+        "input": ["A.out", "inv.in"],
+        "result": ["inv.out", "Y.in"]
+      }
+    }
+  }
+}
+```
+
+Components are keyed by stable IDs and use them as labels unless `attributes.Label` is given. A generated child sheet is another entry in `sheets`. Use its filename for the parent's component type and its declared I/O names for the parent's pin endpoints. Keep file basenames distinct. Put an optional list of exact permitted component types in `allowed_types` on each sheet. List intentionally unused pins in `open`. The builder uses ordinary wires.
+
+For placement control, provide `at: [x, y]` using multiples of 20, or let the builder place in signal-flow columns. For a difficult pin, a net entry can use `{"pin":"part.port","exit":"up"}`. If placement fails, move the congested parts, keep nearby feedback paths short and retry with a fresh output directory. `attributes` accepts strings, integers and booleans. Use `{"rotation":1}` as the value of `rotation` and `{"value":0,"z":false}` for a native input default. Use `{"file":"path"}` for file-valued attributes.
+
+The build checks every planned and intentionally open pin against Digital and creates the native model. Run independent functional tests afterwards. For existing drawings use incremental `route` to keep the untouched wires and check the result with `verify --preflight`. The model check detects invalid widths, missing connections and definite ordinary-driver conflicts covered by the checker. Test tri-state enables and bus contention with appropriate vectors.

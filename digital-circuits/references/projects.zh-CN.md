@@ -16,6 +16,8 @@ python scripts/digital_project.py package main.dig --jar Digital.jar --out deliv
 
 外部测试表、HDL 的额外 include 文件等可重复用 `--include` 加入 ZIP。打包验收检查文件能否找到，电路行为需在解压目录运行功能测试。HDL 仿真器及其库、include 配置仍由相应仿真环境提供。
 
+依赖扫描也覆盖主图设置里的启动程序和 ROM Manager 的外部镜像。使用 Digital 安装目录里的器件库时，ZIP 会加入 `digital-library.json`，记录所需库文件和 Digital.jar 的指纹。解压后可用 `--local-project` 核对本机库与清单。
+
 ## 测试键盘、RAM 和屏幕
 
 ```sh
@@ -47,3 +49,7 @@ python scripts/digital_project.py verify main.dig --jar Digital.jar --peripheral
 `ram` 按 RAM 标签和十进制地址校验数据。`pixels` 按行填写 `GraphicCard` 的像素值，可通过 `screen.base` 指定起始显存地址。用 `screen_zero` 列出 `{"start": 8, "count": 8}` 这样的范围，可以检查备用显存是否保持为零。预期值应来自独立参考或任务要求。
 
 按场景选择需要的元件和断言。失败时会显示场景、步骤、实际值和预期值，同时指出是按键数量、RAM 地址还是像素坐标。外设场景与普通 Digital 测试分开计数。
+
+处理器场景可指定 `"program":{"file":"image.hex","big_endian":false}`，加载到 Digital 已标记的程序存储器。未指定场景镜像时，仿真会读主图启用的启动程序。每步可用 `"signals":{"PC":12}` 检查探针或端口，也可以用 `"until":{"signal":"done","value":1}` 在最多 `ticks` 拍内等待条件。停止条件在第一拍前和每个完整周期后检查，整条线路的高阻期望值可写为 `"z"`。
+
+在场景文件顶层的 `trace` 列出信号名，命令加 `--trace-out trace.json`。工具保存每个场景最近 64 条记录，包括输入更新、上升沿和下降沿。断言失败时也能读取已采集的记录。

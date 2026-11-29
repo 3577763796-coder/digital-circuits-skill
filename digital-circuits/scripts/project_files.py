@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from hashlib import sha256
+import json
 from pathlib import Path, PureWindowsPath
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
@@ -11,8 +12,36 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from project_baseline import digest, scoped_path
 
 
+LIBRARY_MANIFEST = 'digital-library.json'
+
+
+def library_manifest(snapshot):
+    return {
+        'digital_jar_sha256': snapshot.get('library_jar_sha256'),
+        'library_files': {file: record['sha256'] for file, record in snapshot.get('library_dependencies', {}).items()},
+    }
+
+
+def verify_library_manifest(main, snapshot):
+    manifest = main.parent/LIBRARY_MANIFEST
+    if manifest.is_file() and json.loads(manifest.read_text(encoding='utf-8-sig')) != library_manifest(snapshot):
+        raise ValueError(f'{LIBRARY_MANIFEST}: the installed Digital JAR or library contents do not match the package.')
+
+
 def asset_references(circuit):
-    for index, element in enumerate(ET.parse(circuit).findall('./visualElements/visualElement')):
+    tree = ET.parse(circuit)
+    settings = {entry[0].text: entry[1] for entry in tree.findall('./attributes/entry') if len(entry) == 2}
+    preload = settings.get('preloadProgram')
+    if preload is not None and (preload.text or '').lower() == 'true':
+        source = settings.get('preloadProgramFile')
+        yield 'settings', 'Program preload', 'program HEX', (source.text or '') if source is not None else ''
+    roms = settings.get('romContent')
+    if roms is not None:
+        for entry in roms.findall('.//entry'):
+            container = entry.find('romFile')
+            if container is not None:
+                yield 'settings', entry.findtext('string') or 'ROM manager', 'ROM manager', container.findtext('romFile') or ''
+    for index, element in enumerate(tree.findall('./visualElements/visualElement')):
         kind = element.findtext('elementName')
         attrs = {entry[0].text: entry[1].text or '' for entry in
                  element.findall('elementAttributes/entry') if len(entry) == 2}
@@ -22,7 +51,7 @@ def asset_references(circuit):
             yield index, attrs.get('Label', ''), 'ROM data', attrs.get('lastDataFile', '')
 
 
-def resolve_asset(root, reference):
+def resolve_asset(root, reference, search=True):
     if not reference:
         raise ValueError('No file is configured.')
     if Path(reference).is_absolute() or PureWindowsPath(reference).anchor:
@@ -30,6 +59,11 @@ def resolve_asset(root, reference):
     candidate = scoped_path(root, reference)
     if candidate.is_file():
         return candidate
+    if not search:
+        fallback = scoped_path(root, reference.replace('\\', '/').rsplit('/', 1)[-1])
+        if fallback.is_file():
+            return fallback
+        raise ValueError('File is missing from the main circuit directory.')
     # Digital can locate a file by a unique basename in its project library.
     name = reference.replace('\\', '/').rsplit('/', 1)[-1]
     matches = sorted(path for path in root.rglob('*')
@@ -50,7 +84,7 @@ def snapshot_assets(main, dependencies):
         for index, label, kind, reference in asset_references(scoped_path(root, sheet)):
             use = {'sheet': sheet, 'element': index, 'label': label, 'kind': kind, 'reference': reference}
             try:
-                file = resolve_asset(root, reference)
+                file = resolve_asset(root, reference, search=kind not in ('program HEX', 'ROM manager'))
             except ValueError as error:
                 unresolved.append({**use, 'reason': str(error)})
                 continue
@@ -81,6 +115,10 @@ def archive_project(main, output, snapshot, includes, inspect):
     folded = {key.casefold() for key in files}
     if len(folded) != len(files):
         raise ValueError('Archive paths collide on case-insensitive file systems.')
+    library = snapshot.get('library_dependencies', {})
+    manifest = LIBRARY_MANIFEST
+    if library and manifest.casefold() in folded:
+        raise ValueError(f'{manifest} is reserved for the Digital library manifest.')
 
     with TemporaryDirectory(prefix='digital-package-') as directory:
         staging = Path(directory)
@@ -91,12 +129,14 @@ def archive_project(main, output, snapshot, includes, inspect):
                 if sha256(data).hexdigest() != fingerprint:
                     raise ValueError(f'{key}: changed during packaging. Retry with the current project.')
                 bundle.writestr(key, data)
+            if library:
+                bundle.writestr(manifest, json.dumps(library_manifest(snapshot), indent=2, sort_keys=True) + '\n')
         extracted = staging/'extracted'
         with ZipFile(archive) as bundle:
             bundle.extractall(extracted)
         reopened = inspect(extracted/main.name)
         require_assets(reopened)
-        for group in ('dependencies', 'assets'):
+        for group in ('dependencies', 'assets', 'library_dependencies'):
             if reopened[group] != snapshot[group]:
                 raise ValueError(f'Resolved {group} changed after extraction. Check for shadowed filenames.')
         with ExitStack() as rollback:
@@ -106,3 +146,5 @@ def archive_project(main, output, snapshot, includes, inspect):
                     copyfileobj(source, target)
             rollback.pop_all()
     print(f'Packaged {len(files)} files. Digital reopened {main.name} after clean extraction: {output}')
+    if library:
+        print(f'Requires {len(library)} installed Digital library file(s) listed in {manifest}.')

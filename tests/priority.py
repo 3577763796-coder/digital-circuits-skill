@@ -1,0 +1,130 @@
+"""Regression for declarative construction, model diagnostics and startup firmware."""
+
+import argparse
+import json
+from pathlib import Path
+from shutil import copy2
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from complex import layout, write
+from projects import attributes, runner
+
+
+def run_build(root, run):
+    data = {'main': 'main.dig', 'sheets': {
+        'main.dig': {
+            'components': {'A': {'type': 'In', 'attributes': {'Bits': 4}},
+                           'B': {'type': 'In', 'attributes': {'Bits': 4}},
+                           'math': {'type': 'subtract.dig'},
+                           'Y': {'type': 'Out', 'attributes': {'Bits': 4}}},
+            'nets': {'A': ['A.out', 'math.A'], 'B': ['B.out', 'math.B'], 'Y': ['math.Y', 'Y.in']},
+        },
+        'subtract.dig': {
+            'allowed_types': ['In', 'Out', 'Sub', 'Ground'],
+            'components': {'A': {'type': 'In', 'attributes': {'Bits': 4}},
+                           'B': {'type': 'In', 'attributes': {'Bits': 4}},
+                           'subtract': {'type': 'Sub', 'attributes': {'Bits': 4}},
+                           'ground': {'type': 'Ground'}, 'Y': {'type': 'Out', 'attributes': {'Bits': 4}}},
+            'nets': {'A': ['A.out', 'subtract.a'], 'B': ['B.out', 'subtract.b'],
+                     'borrow': ['ground.out', 'subtract.c_i'], 'Y': ['subtract.s', 'Y.in']},
+            'open': ['subtract.c_o'],
+        },
+    }}
+    write(root/'design.json', data)
+    run('catalog', 'Sub', '--out', 'component.json')
+    assert json.loads((root/'component.json').read_text())['attributes']['Bits']['default'] == 1
+    run('build', 'design.json', '--out', 'result')
+    (root/'math.txt').write_text('A B Y\n' + ''.join(f'{a} {b} {(a-b) & 15}\n'
+                                                   for a in range(16) for b in range(16)), encoding='utf-8')
+    assert '256 test rows passed' in run('verify', 'result/main.dig', '--no-tunnels', '--tests', 'math.txt')
+
+
+def diagnostics(root, run):
+    for name, a, b, message in [
+            ('width', ('In', 4), ('Out', 1), 'port width mismatch'),
+            ('drivers', ('In', 1), ('In', 1), 'multiple ordinary drivers'),
+            ('floating', ('Out', 1), ('Out', 1), 'PinException')]:
+        output = root/(name + '.dig')
+        layout(output, [(a[0], 'A', 80, 100, a[1]), (b[0], 'B', 280, 100, b[1])])
+        circuit = ET.parse(output)
+        wire = ET.SubElement(circuit.find('wires'), 'wire')
+        ET.SubElement(wire, 'p1', x='80', y='100')
+        ET.SubElement(wire, 'p2', x='280', y='100')
+        circuit.write(output, encoding='utf-8')
+        run('preflight', output.name, error=message)
+
+
+def startup(root, run):
+    project = root/'startup'
+    project.mkdir()
+    sheet = project/'placed.dig'
+    layout(sheet, [('In', 'A', 80, 100, 2), ('Const', None, 80, 200, 1),
+                   ('ROM', 'program', 260, 100, 4), ('Out', 'Y', 500, 100, 4)])
+    circuit = ET.parse(sheet)
+    for key, tag, value in [('preloadProgram', 'boolean', 'true'), ('preloadProgramFile', 'file', 'image.hex')]:
+        entry = ET.SubElement(circuit.find('attributes'), 'entry')
+        ET.SubElement(entry, 'string').text = key
+        ET.SubElement(entry, tag).text = value
+    attributes(circuit, 1, Value=('long', 1))
+    attributes(circuit, 2, AddrBits=('int', 2), isProgramMemory=('boolean', 'true'))
+    circuit.write(sheet, encoding='utf-8')
+    (project/'image.hex').write_text('v2.0 raw\n1 2 3 4\n', encoding='ascii')
+    endpoints = [(0, 'out', 'address'), (1, 'out', 'select'), (2, 'A', 'address'),
+                 (2, 'sel', 'select'), (2, 'D', 'data'), (3, 'in', 'data')]
+    write(root/'startup-plan.json', {'main.dig': [{'element': i, 'pin': p, 'net': n} for i, p, n in endpoints]})
+    run('inspect', 'startup/placed.dig', '--out', 'startup-pins.json')
+    run('route', 'startup/placed.dig', '--pins', 'startup-pins.json', '--plan', 'startup-plan.json',
+        '--out', 'startup/main.dig')
+    run('package', 'startup/main.dig', '--out', 'startup.zip')
+    with ZipFile(root/'startup.zip') as archive:
+        assert set(archive.namelist()) == {'main.dig', 'image.hex'}
+        archive.extractall(root/'clean')
+    steps = [{'inputs': {'A': 3}, 'signals': {'Y': 4}}]
+    request = {'trace': ['A', 'Y'], 'cases': [{'name': 'Startup', 'steps': steps}]}
+    write(root/'scenario.json', request)
+    run('verify', 'clean/main.dig', '--local-project', '--peripherals', 'scenario.json', '--trace-out', 'trace.json')
+    steps[0]['signals']['Y'] = 0
+    write(root/'scenario.json', request)
+    run('verify', 'clean/main.dig', '--peripherals', 'scenario.json', '--trace-out', 'failed-trace.json',
+        error="signal 'Y' expected 0, observed 4")
+    assert json.loads((root/'trace.json').read_text()) == json.loads((root/'failed-trace.json').read_text())
+
+
+def stock_library(root, jar, java):
+    # A minimal installed library sits next to a jar named Digital.jar, like a normal installation.
+    home = root/'engine'
+    project = root/'library-project'
+    project.mkdir()
+    (home/'lib').mkdir(parents=True)
+    engine = home/'Digital.jar'
+    copy2(jar, engine)
+    layout(home/'lib/DemoLibrary.dig', [])
+    layout(project/'main.dig', [('DemoLibrary.dig', 'standard', 180, 100, None)])
+    run = runner(root, engine, java)
+    run('package', 'library-project/main.dig', '--out', 'library-project.zip')
+    with ZipFile(root/'library-project.zip') as archive:
+        manifest = json.loads(archive.read('digital-library.json'))
+        assert set(manifest['library_files']) == {'DemoLibrary.dig'}
+        archive.extractall(root/'library-clean')
+    run('verify', 'library-clean/main.dig', '--local-project')
+    manifest['digital_jar_sha256'] = '0' * 64
+    write(root/'library-clean/digital-library.json', manifest)
+    run('verify', 'library-clean/main.dig', '--local-project', error='do not match the package')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--jar', required=True, type=Path)
+    parser.add_argument('--java', default='java')
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix='digital-priority-') as temp:
+        root = Path(temp)
+        jar = args.jar.resolve()
+        invoke = runner(root, jar, args.java)
+        run_build(root, invoke)
+        diagnostics(root, invoke)
+        startup(root, invoke)
+        stock_library(root, jar, args.java)
+        print('Verified build and 256 vectors, electrical failures, live firmware and Digital library packaging.')

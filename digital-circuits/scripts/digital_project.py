@@ -112,9 +112,13 @@ def inspect_native(args, circuit, project=False, root=None):
         command(args, [java, '-Djava.awt.headless=true', '-cp', classpath,
                        *entry, str(circuit), str(output), *mode], root)
         snapshot = document(output)
-    for file, ports in snapshot['dependencies'].items():
-        dependency = existing_file(scoped_path(circuit.parent, file))
-        snapshot['dependencies'][file] = {'sha256': digest(dependency), 'ports': ports}
+    stock = Path(snapshot.pop('library_root')).resolve()
+    for group, base in [('dependencies', root), ('library_dependencies', stock)]:
+        for file, ports in snapshot[group].items():
+            dependency = existing_file(scoped_path(base, file))
+            snapshot[group][file] = {'sha256': digest(dependency), 'ports': ports}
+    if snapshot['library_dependencies']:
+        snapshot['library_jar_sha256'] = digest(jar)
     if project:
         from project_files import snapshot_assets
         snapshot['assets'], snapshot['unresolved_assets'] = snapshot_assets(circuit, snapshot['dependencies'])
@@ -167,16 +171,62 @@ def check_interface(args):
             existing_file(args.tests) if args.tests else None)
 
 
+def model_tool(args, *arguments):
+    java = java_bin(args)
+    if java_major(java, args.timeout) < 11:
+        raise ValueError('Native model tools require a full JDK 11 or later. Set --java to its executable.')
+    jar = existing_file(args.jar)
+    command(args, [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8',
+                   '-Duser.language=en', '-Duser.country=US', '-cp', str(jar),
+                   str(SCRIPTS/'ProjectModel.java'), *map(str, arguments)], Path.cwd(), encoding='utf-8')
+
+
+def catalog(args):
+    root = absolute_path(args.root)
+    if not root.is_dir():
+        raise ValueError('Catalog root must be an existing directory.')
+    with TemporaryDirectory(prefix='digital-catalog-') as directory:
+        output = Path(directory)/'catalog.json'
+        model_tool(args, 'catalog', args.part or '', root, output)
+        if args.out:
+            with absolute_path(args.out).open('xb') as stream:
+                stream.write(output.read_bytes())
+        else:
+            print(output.read_text(encoding='utf-8'), end='')
+
+
+def preflight(args):
+    model_tool(args, 'preflight', existing_file(args.circuit))
+
+
+def build(args):
+    from build_circuit import build_project
+
+    def validate(main, plan):
+        snapshot = inspect_native(args, main, project=True)
+        reachable = local_project(main, snapshot, no_tunnels=True)
+        check_nets(argparse.Namespace(**vars(args), strict=True), main, reachable, plan=plan)
+
+    output = absolute_path(args.out)
+    main = build_project(document(existing_file(args.spec)), output,
+                         lambda file, root: inspect_native(args, file, root=root),
+                         validate, lambda main: model_tool(args, 'preflight', main))
+    print(f'Built editable ordinary-wire circuit: {output/main}')
+
+
 def local_project(main, snapshot, no_tunnels):
-    from project_files import require_assets
+    from project_files import require_assets, verify_library_manifest
 
     require_assets(snapshot)
+    verify_library_manifest(main, snapshot)
     sheets = {main, *(scoped_path(main.parent, name) for name in snapshot['dependencies'])}
     for circuit in sorted(sheets) if no_tunnels else ():
         types = [n.text or '' for n in load_circuit(circuit).findall('./visualElements/visualElement/elementName')]
         if 'Tunnel' in types:
             raise ValueError(f'{circuit.relative_to(main.parent)}: found {types.count("Tunnel")} Tunnel element(s).')
+    stock = len(snapshot.get('library_dependencies', {}))
     print(f'Local project: {len(sheets)} reachable .dig file(s), {len(snapshot["assets"])} external file(s)'
+          + (f', {stock} Digital library file(s)' if stock else '')
           + (', zero tunnels.' if no_tunnels else '.'))
     return sheets
 
@@ -253,14 +303,20 @@ def pin_key(index, pin):
     return index, pin['name'], tuple(pin['pos'])
 
 
-def check_nets(args, main, reachable):
-    plan = read_plan(args.plan, allow_empty=args.strict)
+def check_nets(args, main, reachable, plan=None):
+    if plan is None:
+        plan = read_plan(args.plan, allow_empty=args.strict)
     if args.strict:
         paths = [scoped_path(main.parent, file) for file in plan]
         if len(set(paths)) != len(paths) or set(paths) != reachable:
             missing = sorted(str(p.relative_to(main.parent)) for p in reachable - set(paths))
             extra = sorted(str(p.relative_to(main.parent)) for p in set(paths) - reachable)
             raise ValueError(f'Strict plan must name each reachable sheet once. Missing: {missing}. Extra: {extra}.')
+    elif reachable is not None:
+        extra = [file for file in plan if scoped_path(main.parent, file) not in reachable]
+        if extra:
+            raise ValueError(f'Plan names sheets outside the selected circuit: {extra}. '
+                             f'Use {main.name!r} to verify the edited main sheet.')
     for file, terminals in plan.items():
         circuit = existing_file(scoped_path(main.parent, file))
         records = inspect_native(args, circuit, root=main.parent)['elements']
@@ -307,6 +363,8 @@ def verify(args):
 
     main = existing_file(args.circuit)
     tree = load_circuit(main)
+    if args.trace_out and not args.peripherals:
+        raise ValueError('--trace-out requires --peripherals with trace signal names.')
     if args.strict and not args.plan:
         raise ValueError('--strict requires a wiring --plan.')
     current = None
@@ -336,6 +394,8 @@ def verify(args):
         reachable = local_project(main, current, args.no_tunnels)
     if args.plan:
         check_nets(args, main, reachable)
+    if args.preflight:
+        model_tool(args, 'preflight', main)
     java = [java_bin(args), '-Djava.awt.headless=true', '-cp', str(existing_file(args.jar)), 'CLI']
     external = existing_file(args.tests) if args.tests else None
     if external and external.suffix.lower() in TABLE_SUFFIXES:
@@ -346,7 +406,7 @@ def verify(args):
         if external:
             tests.extend(['-tests', str(external)])
         output = command(args, tests, main.parent,
-                         allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals)
+                         allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals or args.preflight)
                                                 and not external))
         count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     if args.expect_tests is not None and count != args.expect_tests:
@@ -377,8 +437,27 @@ def run_peripherals(args, main):
     if java_major(java, args.timeout) < 11:
         raise ValueError('Peripheral scenarios require a full JDK 11 or later. Set --java to its executable.')
     spec = existing_file(args.peripherals)
-    command(args, [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
-                   str(SCRIPTS/'PeripheralTest.java'), str(main), str(spec)], main.parent, encoding='utf-8')
+    runner = [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
+              str(SCRIPTS/'PeripheralTest.java'), str(main), str(spec)]
+    if not args.trace_out:
+        command(args, runner, main.parent, encoding='utf-8')
+        return
+    output = absolute_path(args.trace_out)
+    if output.exists() or output.suffix.lower() != '.json' or not output.parent.is_dir():
+        raise ValueError('Use a new .json output path for the trace.')
+    request = document(spec)
+    names = request.get('trace') if isinstance(request, dict) else None
+    if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
+        raise ValueError('List signal names under trace in the scenario JSON.')
+    with TemporaryDirectory(prefix='digital-trace-') as directory:
+        staged = Path(directory)/'trace.json'
+        try:
+            command(args, [*runner, str(staged)], main.parent, encoding='utf-8')
+        finally:
+            if staged.is_file():
+                with output.open('xb') as stream:
+                    stream.write(staged.read_bytes())
+                print(f'Trace saved to {output}')
 
 
 def route(args):
@@ -484,20 +563,29 @@ def route(args):
 def parser():
     root = argparse.ArgumentParser(description=__doc__)
     operations = root.add_subparsers(dest='operation', required=True)
-    for task in (verify, inspect, package):
+    for task in (verify, inspect, package, preflight, catalog, build):
         sub = operations.add_parser(task.__name__)
-        sub.add_argument('circuit')
+        if task is catalog:
+            sub.add_argument('part', nargs='?', help='Exact Digital element type, or omit to list types')
+            sub.add_argument('--root', default='.', help='Project directory for custom components')
+            sub.add_argument('--out', help='Write native metadata to a new JSON file')
+        elif task is build:
+            sub.add_argument('spec', help='JSON sheets, components and named pin endpoints')
+        else:
+            sub.add_argument('circuit')
         sub.add_argument('--jar', required=True)
         sub.add_argument('--java', default='java')
         sub.add_argument('--nashorn', help='Use the legacy Nashorn inspector with the given JAR')
         sub.add_argument('--timeout', default=30, type=float)
         sub.set_defaults(run=task)
-        if task is package:
+        if task is build:
+            sub.add_argument('--out', required=True, help='New directory for finished .dig sheets')
+        elif task is package:
             sub.add_argument('--out', required=True)
             sub.add_argument('--include', action='append', default=[], help='Extra project-relative file, repeat as needed')
         elif task is inspect:
             sub.add_argument('--out', required=True)
-        else:
+        elif task is verify:
             sub.add_argument('--local-project', action='store_true')
             sub.add_argument('--no-tunnels', action='store_true')
             sub.add_argument('--expect-tests', type=int)
@@ -506,6 +594,8 @@ def parser():
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
             sub.add_argument('--peripherals', help='JSON keyboard, RAM and screen scenarios (JDK 11+)')
+            sub.add_argument('--trace-out', help='Capture the latest clock phases for the scenario trace signals')
+            sub.add_argument('--preflight', action='store_true', help='Construct the native model even without tests (JDK 11+)')
             sub.add_argument('--tests', help='External Digital test circuit or literal test table (.txt, .tsv, .csv)')
             sub.add_argument('--svg')
     sub = operations.add_parser('read-spec', help='Extract specification text, formulas and tables')

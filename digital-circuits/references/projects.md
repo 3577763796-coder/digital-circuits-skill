@@ -16,6 +16,8 @@ Missing, ambiguous and out-of-project asset references appear in `unresolved_ass
 
 Repeat `--include` for additional project-relative files, such as external test tables or HDL include files. Packaging checks that files and references are available. Run functional tests on the extracted project for circuit behavior. An external HDL simulator, its own include and library settings, and dependencies that only it discovers belong to that simulator's environment.
 
+The dependency scan also includes circuit-wide program preload files and external ROM manager images. Digital's installed library sheets are listed separately. Packages using them include `digital-library.json` with fingerprints of the JAR and required library files. Verify the extraction with `--local-project` to check the installed library against the manifest.
+
 ## Test keyboard, RAM and display behavior
 
 ```sh
@@ -47,3 +49,7 @@ Each step can append keys, drive top-level inputs and tick before any assertions
 Use `ram` to map RAM component labels to expected unsigned words by decimal address. Select a `GraphicCard` and its configured dimensions to assert `pixels`. Pixels are numeric rows in row-major order, with optional `screen.base` as the page start address. `screen_zero` accepts a list of `{"start": 8, "count": 8}` ranges to assert untouched screen memory. Choose expected values from an independent reference or the task requirements.
 
 Use only the selections and assertions the case needs. Checks report the case and step, then the relevant key count, RAM address, or pixel coordinate with its expected and observed values. Peripheral cases are counted separately from native `.dig` or text test cases.
+
+For processor tasks, a case can include `"program":{"file":"image.hex","big_endian":false}`. Use a program memory selected in Digital. With no per-case image, the runner uses the main circuit's configured startup image when enabled. A step can include `"signals":{"PC":12}` and can run at most `ticks` cycles until `"until":{"signal":"done","value":1}` is satisfied. The stop signal is checked before the first tick and after each complete tick. Exact Digital probe or port names identify signals. Use `"z"` for a fully high-impedance signal.
+
+List names in a top-level `trace` array and add `--trace-out trace.json` to save the last 64 observations per case, including the phase at each edge. A failed assertion leaves the collected trace available. Inspect the trace around the reported tick to locate the first wrong state.

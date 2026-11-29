@@ -58,3 +58,6 @@ jobs:
         run: python tests/requirements.py --jar Digital.jar
       - name: Verify clean project delivery and native peripheral scenarios
         run: python tests/projects.py --jar Digital.jar ${{ matrix.java != '8' && '--peripherals' || '' }}
+      - name: Verify declarative build, electrical diagnostics and startup firmware
+        if: matrix.java != '8'
+        run: python tests/priority.py --jar Digital.jar

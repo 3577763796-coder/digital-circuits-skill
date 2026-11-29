@@ -25,7 +25,9 @@ def instance_name(instance, main):
     sheet = instance['sheet'] or main
     index = instance['element']
     label = instance['label']
-    return f'{sheet}: {label or instance["file"]} #{index} at {instance["pos"]}'
+    path = instance.get('instance_path', [])
+    return (f'{sheet}: {label or instance["file"]} #{index} at {instance["pos"]}'
+            + (f' ({"/".join(path)})' if len(path) > 1 else ''))
 
 
 def affected(files, instances, main):
@@ -35,7 +37,8 @@ def affected(files, instances, main):
         parents = set()
         for instance in instances:
             if instance['file'] in pending:
-                key = instance['sheet'], instance['file'], instance['label'], tuple(instance['pos'])
+                key = (tuple(instance['instance_path']) if 'instance_path' in instance else
+                       (instance['sheet'], instance['file'], instance['label'], tuple(instance['pos'])))
                 if key not in impacted:
                     impacted[key] = instance_name(instance, main)
                     if instance['sheet']:
@@ -73,7 +76,9 @@ def port_summary(ports):
                      + (f' pin {p["number"]}' if p['number'] else '') for p in ports) or '(no ports)'
 
 
-def instance_map(instances):
+def instance_map(instances, hierarchical=False):
+    if hierarchical:
+        return {tuple(i['instance_path']): i for i in instances}
     labels = Counter((i['sheet'], i['label']) for i in instances if i['label'])
     return {(i['sheet'], i['label'] if labels[i['sheet'], i['label']] == 1 else tuple(i['pos'])): i
             for i in instances}
@@ -91,6 +96,10 @@ def check_baseline(before, after, main):
     previous, current = before['dependencies'], after['dependencies']
     messages = []
     changed = set()
+    for file in sorted(before.get('library_dependencies', {}).keys() | after.get('library_dependencies', {}).keys()):
+        if before.get('library_dependencies', {}).get(file) != after.get('library_dependencies', {}).get(file):
+            changed.add('@digital-lib/' + file)
+            messages.append(f'{file}: Digital library dependency changed.')
     for file in sorted(previous.keys() | current.keys()):
         old, new = previous.get(file), current.get(file)
         if old == new:
@@ -114,11 +123,13 @@ def check_baseline(before, after, main):
             changed.update(use['sheet'] for use in uses)
             action = 'added' if old is None else 'removed' if new is None else 'changed'
             messages.append(f'{file}: external dependency {action}. Used by ' + '; '.join(locations) + '.')
-    old_instances = instance_map(before['instances'])
-    new_instances = instance_map(after['instances'])
+    hierarchical = all('instance_path' in item for item in before['instances'] + after['instances'])
+    old_instances = instance_map(before['instances'], hierarchical)
+    new_instances = instance_map(after['instances'], hierarchical)
     for key in old_instances.keys() & new_instances.keys():
         old, new = old_instances[key], new_instances[key]
-        if all(old[attr] == new[attr] for attr in ('file', 'ports', 'pins')):
+        parameters_changed = 'parameters' in old and old['parameters'] != new.get('parameters')
+        if all(old[attr] == new[attr] for attr in ('file', 'ports', 'pins')) and not parameters_changed:
             continue
         where = instance_name(new, main)
         if old['file'] != new['file']:
@@ -128,6 +139,8 @@ def check_baseline(before, after, main):
                             f' to [{port_summary(new["ports"])}].')
         if old['pins'] != new['pins']:
             messages.append(f'{where}: pin positions, order, names or directions changed.')
+        if parameters_changed:
+            messages.append(f'{where}: generic parameters changed.')
     if messages:
         instances = after['instances'] + before['instances']
         locations = affected(changed, instances, main)

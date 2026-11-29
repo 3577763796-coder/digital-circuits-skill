@@ -1,0 +1,227 @@
+"""Turn named components and endpoints into editable Digital sheets."""
+
+from collections import defaultdict
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+import re
+
+from wire_router import route_plan
+
+
+ID = re.compile(r'[A-Za-z_][A-Za-z_0-9-]*')
+SHEET = re.compile(r'[A-Za-z_0-9][A-Za-z_0-9.-]*\.dig', re.IGNORECASE)
+DIRECTIONS = {'left', 'right', 'up', 'down'}
+GRID = 20
+
+
+def attribute(entries, key, value):
+    entry = ET.SubElement(entries, 'entry')
+    ET.SubElement(entry, 'string').text = key
+    if type(value) is bool:
+        ET.SubElement(entry, 'boolean').text = str(value).lower()
+    elif type(value) is int:
+        ET.SubElement(entry, 'long' if key == 'Value' else 'int').text = str(value)
+    elif isinstance(value, str):
+        ET.SubElement(entry, 'string').text = value
+    elif isinstance(value, dict) and set(value) == {'file'} and isinstance(value['file'], str):
+        ET.SubElement(entry, 'file').text = value['file']
+    elif isinstance(value, dict) and set(value) == {'rotation'} and type(value['rotation']) is int:
+        if value['rotation'] not in range(4):
+            raise ValueError('Rotation must be 0, 1, 2 or 3 quarter turns.')
+        ET.SubElement(entry, 'rotation', rotation=str(value['rotation']))
+    elif (isinstance(value, dict) and set(value) <= {'value', 'z'} and type(value.get('value')) is int
+          and type(value.get('z', False)) is bool):
+        ET.SubElement(entry, 'value', v=str(value['value']), z=str(value.get('z', False)).lower())
+    else:
+        raise ValueError(f'Unsupported Digital attribute {key!r}: {value!r}.')
+
+
+def circuit_tree(parts):
+    root = ET.Element('circuit')
+    ET.SubElement(root, 'version').text = '2'
+    ET.SubElement(root, 'attributes')
+    elements = ET.SubElement(root, 'visualElements')
+    positions = []
+    for index, (name, part) in enumerate(parts.items()):
+        element = ET.SubElement(elements, 'visualElement')
+        ET.SubElement(element, 'elementName').text = part['type']
+        entries = ET.SubElement(element, 'elementAttributes')
+        for key, value in {'Label': name, **part.get('attributes', {})}.items():
+            attribute(entries, key, value)
+        coordinate = str(100 + index * 120)
+        positions.append(ET.SubElement(element, 'pos', x=coordinate, y=coordinate))
+    wires = ET.SubElement(root, 'wires')
+    return ET.ElementTree(root), positions, wires
+
+
+def design(data):
+    sheets = data.get('sheets') if isinstance(data, dict) else None
+    main = data.get('main') if isinstance(data, dict) else None
+    if not isinstance(sheets, dict) or not isinstance(main, str) or main not in sheets or set(data) != {'main', 'sheets'}:
+        raise ValueError('Build spec needs a main filename and a sheets map.')
+    if any(not SHEET.fullmatch(name) for name in sheets) or len({n.casefold() for n in sheets}) != len(sheets):
+        raise ValueError('Use distinct .dig basenames for sheets.')
+    for name, sheet in sheets.items():
+        required = {'components', 'nets'}
+        if (not isinstance(sheet, dict) or not required <= sheet.keys()
+                or sheet.keys() - required - {'open', 'allowed_types'}):
+            raise ValueError(f'{name}: expected components and nets, with optional open and allowed_types.')
+        parts = sheet['components']
+        if not isinstance(parts, dict) or not parts or any(not ID.fullmatch(i) for i in parts):
+            raise ValueError(f'{name}: use nonempty components with identifier-like instance names.')
+        allowed = sheet.get('allowed_types')
+        if allowed is not None and (not isinstance(allowed, list) or any(not isinstance(t, str) for t in allowed)):
+            raise ValueError(f'{name}: allowed_types must be a list of Digital type names.')
+        for instance, part in parts.items():
+            if (not isinstance(part, dict) or part.keys() - {'type', 'attributes', 'at'}
+                    or not isinstance(part.get('type'), str) or not part['type']
+                    or not isinstance(part.get('attributes', {}), dict)
+                    or not isinstance(part.get('attributes', {}).get('Label', instance), str)):
+                raise ValueError(f'{name}: {instance} needs a Digital type and optional attributes and position.')
+            if part['type'] == 'Tunnel' or (allowed is not None and part['type'] not in allowed):
+                raise ValueError(f'{name}: {instance} uses a disallowed type {part["type"]!r}.')
+            at = part.get('at')
+            if 'at' in part and (not isinstance(at, list) or len(at) != 2
+                                 or any(type(v) is not int or v % GRID for v in at)):
+                raise ValueError(f'{name}: {instance}.at needs two multiples of {GRID}.')
+    return main, sheets
+
+
+def terminals(sheet, names, elements, file):
+    lookup = {name: index for index, name in enumerate(names)}
+    data = sheet['nets']
+    if not isinstance(data, dict) or any(not name.strip() for name in data):
+        raise ValueError(f'{file}: nets must map names to endpoint lists.')
+    groups, used, opens = [], set(), []
+    for net, endpoints in [*data.items(), (None, sheet.get('open', []))]:
+        if not isinstance(endpoints, list) or (net is not None and len(endpoints) < 2):
+            raise ValueError(f'{file}: net {net!r} needs at least two endpoints.')
+        group = []
+        for endpoint in endpoints:
+            exit_side = None
+            if isinstance(endpoint, dict) and set(endpoint) == {'pin', 'exit'}:
+                endpoint, exit_side = endpoint['pin'], endpoint['exit']
+                if not isinstance(exit_side, str) or exit_side not in DIRECTIONS:
+                    raise ValueError(f'{file}: invalid pin exit {exit_side!r}.')
+            if not isinstance(endpoint, str):
+                raise ValueError(f'{file}: expected an instance.pin endpoint.')
+            instance, _, pin_name = endpoint.partition('.')
+            index = lookup.get(instance)
+            if index is None:
+                raise ValueError(f'{file}: unknown instance in endpoint {endpoint!r}.')
+            record = elements[index]
+            pins = [p for p in record['pins'] if p['name'] == pin_name]
+            if len(pins) != 1:
+                options = ', '.join(p['name'] for p in record['pins'])
+                raise ValueError(f'{file}: {endpoint} matches {len(pins)} pins. Available: {options}.')
+            if (index, pin_name) in used:
+                raise ValueError(f'{file}: endpoint appears twice: {endpoint}.')
+            used.add((index, pin_name))
+            spec = {'element': index, 'pin': pin_name, 'net': net}
+            if exit_side:
+                spec['exit'] = exit_side
+            group.append((spec, record, pins[0]))
+        if net is None:
+            opens = group
+        else:
+            groups.append(group)
+    missing = [f'{names[i]}.{pin["name"]}' for i, part in enumerate(elements) for pin in part['pins']
+               if (i, pin['name']) not in used]
+    if missing:
+        raise ValueError(f'{file}: unassigned pins: {", ".join(missing)}. Declare intentionally unused pins in open.')
+    return groups, opens
+
+
+def layout(parts, elements, groups):
+    parents = defaultdict(set)
+    for group in groups:
+        drivers = {spec['element'] for spec, _, pin in group if pin['direction'] == 'output'}
+        for entry, _, pin in group:
+            if pin['direction'] == 'input':
+                parents[entry['element']].update(drivers - {entry['element']})
+    layers = {}
+    pending = list(range(len(parts)))
+    while pending:
+        index = next((i for i in pending if parents[i] <= layers.keys()), pending[0])
+        layers[index] = 1 + max((layers[p] for p in parents[index] if p in layers), default=-1)
+        pending.remove(index)
+
+    members = defaultdict(list)
+    for index in range(len(parts)):
+        members[layers[index]].append(index)
+    result = [None] * len(parts)
+    x = 100
+    for column in sorted(members):
+        items = members[column]
+        left = max(elements[i]['pos'][0] - elements[i]['min'][0] for i in items)
+        right = max(elements[i]['max'][0] - elements[i]['pos'][0] for i in items)
+        anchor = grid(x + max(left, 0))
+        y = 100
+        for i in items:
+            element = elements[i]
+            center = grid(y + element['pos'][1] - element['min'][1])
+            result[i] = parts[i].get('at', [anchor, center])
+            y = center + element['max'][1] - element['pos'][1] + 80
+        x = anchor + max(right, 0) + 160
+    return result
+
+
+def grid(value):
+    return ((value + GRID - 1) // GRID) * GRID
+
+
+def escape(record, pin):
+    x, y = pin['pos']
+    left, top = record['min']
+    right, bottom = record['max']
+    preferred = 'right' if pin['direction'] == 'output' else 'left'
+    distances = {'left': x - left, 'right': right - x, 'up': y - top, 'down': bottom - y}
+    return min(distances, key=lambda side: (distances[side], side != preferred))
+
+
+def build_project(data, output, inspect, check_nets, preflight):
+    main, sheets = design(data)
+    if output.exists() or not output.parent.is_dir():
+        raise ValueError('Use a new output directory under an existing parent directory.')
+    with TemporaryDirectory(prefix='digital-build-', dir=output.parent) as directory:
+        stage = Path(directory).resolve()
+        circuits = {name: circuit_tree(sheet['components']) for name, sheet in sheets.items()}
+        for name, (tree, _, _) in circuits.items():
+            tree.write(stage/name, encoding='utf-8', xml_declaration=True)
+        plan = {}
+        for name, (tree, positions, wires) in circuits.items():
+            sheet = sheets[name]
+            names = list(sheet['components'])
+            prototype = inspect(stage/name, stage)['elements']
+            groups, _ = terminals(sheet, names, prototype, name)
+            for position, (x, y) in zip(positions, layout(list(sheet['components'].values()), prototype, groups)):
+                position.attrib.update(x=str(x), y=str(y))
+            tree.write(stage/name, encoding='utf-8', xml_declaration=True)
+            final = inspect(stage/name, stage)['elements']
+            groups, opens = terminals(sheet, names, final, name)
+            connected = [item for group in groups for item in group]
+            for spec, record, pin in connected:
+                spec.setdefault('exit', escape(record, pin))
+            routed = [(spec, part, pin, f'{names[spec["element"]]}.{pin["name"]}')
+                      for spec, part, pin in connected]
+            segments = route_plan(final, routed, GRID, [])[0] if routed else []
+            for a, b in segments:
+                wire = ET.SubElement(wires, 'wire')
+                for tag, (x, y) in [('p1', a), ('p2', b)]:
+                    ET.SubElement(wire, tag, x=str(x), y=str(y))
+            ET.indent(tree, space='  ')
+            tree.write(stage/name, encoding='utf-8', xml_declaration=True)
+            plan[name] = [spec for spec, _, _ in connected + opens]
+        check_nets(stage/main, plan)
+        preflight(stage/main)
+        with ExitStack() as rollback:
+            output.mkdir()
+            rollback.callback(output.rmdir)
+            for name in sheets:
+                target = output/name
+                (stage/name).rename(target)
+                rollback.callback(target.unlink)
+            rollback.pop_all()
+    return main
