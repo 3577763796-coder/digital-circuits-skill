@@ -155,7 +155,7 @@ def package(args):
 def read_spec(args):
     from read_spec import read_spec as extract
 
-    result = extract(existing_file(args.spec))
+    result = extract(existing_file(args.spec), ocr=args.ocr, ocr_language=args.ocr_lang, timeout=args.timeout)
     if args.out:
         absolute_path(args.out).write_text(result, encoding='utf-8')
     else:
@@ -169,6 +169,34 @@ def check_interface(args):
     load_circuit(circuit)
     compare(circuit, document(existing_file(args.interface)) if args.interface else None,
             existing_file(args.tests) if args.tests else None)
+
+
+def assemble(args):
+    from assemble import assemble as compile_program
+
+    sources = [existing_file(path) for path in args.sources]
+    reference = existing_file(args.expect_hex) if args.expect_hex else None
+    compile_program(sources, absolute_path(args.out), args.customasm, args.word_bits, args.timeout,
+                    reference=reference, legacy=args.legacy, cwd=Path.cwd())
+
+
+def template_check(args):
+    from template_guard import guard_template
+
+    original, candidate = existing_file(args.original), existing_file(args.candidate)
+    load_circuit(original)
+    load_circuit(candidate)
+    guard_template(original, candidate, inspect_native(args, original, project=True),
+                   inspect_native(args, candidate, project=True), args.allow_attribute)
+
+
+def check_submission(args):
+    from template_guard import submission
+
+    archive = existing_file(args.archive)
+    if archive.suffix.lower() != '.zip':
+        raise ValueError('Use a ZIP submission archive.')
+    submission(archive, document(existing_file(args.contract)))
 
 
 def model_tool(args, *arguments):
@@ -363,8 +391,10 @@ def verify(args):
 
     main = existing_file(args.circuit)
     tree = load_circuit(main)
-    if args.trace_out and not args.peripherals:
-        raise ValueError('--trace-out requires --peripherals with trace signal names.')
+    if args.trace_out and not (args.peripherals or args.assembly):
+        raise ValueError('--trace-out requires --peripherals or --assembly with trace signal names.')
+    if args.peripherals and args.assembly:
+        raise ValueError('Use --peripherals or --assembly for one scenario suite per invocation.')
     if args.strict and not args.plan:
         raise ValueError('--strict requires a wiring --plan.')
     current = None
@@ -401,7 +431,7 @@ def verify(args):
     if external and external.suffix.lower() in TABLE_SUFFIXES:
         run_table(java, main, external, args.timeout)
         count = 1
-    else:
+    elif not args.assembly or external:
         tests = [*java, 'test', str(main), '-verbose']
         if external:
             tests.extend(['-tests', str(external)])
@@ -409,6 +439,8 @@ def verify(args):
                          allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals or args.preflight)
                                                 and not external))
         count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
+    else:
+        count = 0
     if args.expect_tests is not None and count != args.expect_tests:
         raise ValueError(f'Expected {args.expect_tests} passing test cases, found {count}.')
     if args.cycles:
@@ -416,6 +448,16 @@ def verify(args):
         run_cycles(java, main, document(existing_file(args.cycles)), args.timeout)
     if args.peripherals:
         run_peripherals(args, main)
+    if args.assembly:
+        from assemble import assemble_cases
+
+        with TemporaryDirectory(prefix='digital-assembly-suite-') as directory:
+            stage = Path(directory).resolve()
+            suite = stage/'scenarios.json'
+            write_json(suite, assemble_cases(main.parent, document(existing_file(args.assembly)), stage,
+                                             args.customasm, args.timeout))
+            run_peripherals(args, main, spec=suite, program_root=stage)
+        print('Assembly and Digital simulation passed.')
     if args.svg:
         svg = absolute_path(args.svg)
         if svg.suffix.lower() != '.svg':
@@ -426,21 +468,22 @@ def verify(args):
         print(f'Digital validation passed ({count} test cases reported).')
     elif args.cycles:
         print('Digital validation passed (cycle assertions, zero regular test cases).')
-    elif args.peripherals:
+    elif args.peripherals or args.assembly:
         print('Digital validation passed (peripheral scenarios, zero regular test cases).')
     else:
         print('Structural checks passed. No functional test cases ran.')
 
 
-def run_peripherals(args, main):
+def run_peripherals(args, main, spec=None, program_root=None):
     java = java_bin(args)
     if java_major(java, args.timeout) < 11:
         raise ValueError('Peripheral scenarios require a full JDK 11 or later. Set --java to its executable.')
-    spec = existing_file(args.peripherals)
+    spec = spec or existing_file(args.peripherals)
     runner = [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
               str(SCRIPTS/'PeripheralTest.java'), str(main), str(spec)]
+    program_args = [str(program_root)] if program_root is not None else []
     if not args.trace_out:
-        command(args, runner, main.parent, encoding='utf-8')
+        command(args, [*runner, *(['', *program_args] if program_args else [])], main.parent, encoding='utf-8')
         return
     output = absolute_path(args.trace_out)
     if output.exists() or output.suffix.lower() != '.json' or not output.parent.is_dir():
@@ -452,7 +495,7 @@ def run_peripherals(args, main):
     with TemporaryDirectory(prefix='digital-trace-') as directory:
         staged = Path(directory)/'trace.json'
         try:
-            command(args, [*runner, str(staged)], main.parent, encoding='utf-8')
+            command(args, [*runner, str(staged), *program_args], main.parent, encoding='utf-8')
         finally:
             if staged.is_file():
                 with output.open('xb') as stream:
@@ -594,6 +637,8 @@ def parser():
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
             sub.add_argument('--peripherals', help='JSON keyboard, RAM and screen scenarios (JDK 11+)')
+            sub.add_argument('--assembly', help='Assemble each program in a JSON suite and run its Digital scenario')
+            sub.add_argument('--customasm', default='customasm', help='customasm executable path or command name')
             sub.add_argument('--trace-out', help='Capture the latest clock phases for the scenario trace signals')
             sub.add_argument('--preflight', action='store_true', help='Construct the native model even without tests (JDK 11+)')
             sub.add_argument('--tests', help='External Digital test circuit or literal test table (.txt, .tsv, .csv)')
@@ -601,12 +646,37 @@ def parser():
     sub = operations.add_parser('read-spec', help='Extract specification text, formulas and tables')
     sub.add_argument('spec')
     sub.add_argument('--out', help='Write the extracted text as UTF-8')
+    sub.add_argument('--ocr', choices=('missing', 'all'), help='OCR only image-only PDF pages or every PDF page')
+    sub.add_argument('--ocr-lang', default='eng', help='Installed Tesseract language, e.g. eng+chi_sim')
+    sub.add_argument('--timeout', type=float, default=60)
     sub.set_defaults(run=read_spec)
     sub = operations.add_parser('check-interface', help='Compare top-level ports with an expected interface and test header')
     sub.add_argument('circuit')
     sub.add_argument('--interface', help='JSON list of expected ports under the ports key')
     sub.add_argument('--tests', help='Text test table whose header must match the circuit')
     sub.set_defaults(run=check_interface)
+    sub = operations.add_parser('assemble', help='Assemble customasm sources into a checked Intel HEX image')
+    sub.add_argument('sources', nargs='+', help='Rule files and program sources, in order')
+    sub.add_argument('--out', required=True)
+    sub.add_argument('--customasm', default='customasm')
+    sub.add_argument('--word-bits', type=int, default=16)
+    sub.add_argument('--expect-hex', help='Require the byte-addressed contents of a reference Intel HEX')
+    sub.add_argument('--legacy', action='store_true', help='Enable customasm legacy built-in names')
+    sub.add_argument('--timeout', default=30, type=float)
+    sub.set_defaults(run=assemble)
+    sub = operations.add_parser('template-check', help='Protect the starter components, pins and connected nets')
+    sub.add_argument('original')
+    sub.add_argument('candidate')
+    sub.add_argument('--allow-attribute', action='append', default=[], help='Allow LABEL.ATTRIBUTE or #INDEX.ATTRIBUTE')
+    sub.add_argument('--jar', required=True)
+    sub.add_argument('--java', default='java')
+    sub.add_argument('--nashorn')
+    sub.add_argument('--timeout', default=30, type=float)
+    sub.set_defaults(run=template_check)
+    sub = operations.add_parser('check-submission', help='Check a ZIP filename and exact required or allowed members')
+    sub.add_argument('archive')
+    sub.add_argument('--contract', required=True)
+    sub.set_defaults(run=check_submission)
     sub = operations.add_parser('route')
     sub.add_argument('circuit')
     sub.add_argument('--pins')

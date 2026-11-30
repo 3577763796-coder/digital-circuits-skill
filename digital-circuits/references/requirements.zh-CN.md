@@ -10,7 +10,7 @@
 python scripts/digital_project.py read-spec device-spec.pptx --out device-spec.md
 ```
 
-也可读取 UTF-8 的 TXT 或 Markdown。读取 PowerPoint 时按演示顺序编号，保留每个形状内的段落顺序、可编辑公式、常见上下标和分式，以及表格行。电路图、合并表头、图片里的文字和标注需复核的公式请查看原始页面。使用其他文档格式时，用可用的阅读工具确认要求，并记录章节、页码或图号。
+也可读取 DOCX、PDF、UTF-8 的 TXT 或 Markdown。读取 PowerPoint 时按演示顺序编号，保留每个形状内的段落顺序、可编辑公式、常见上下标和分式，以及表格行。电路图、合并表头、图片里的文字和标注需复核的公式请查看原始页面。见 [Word、PDF 与扫描件 OCR](programs.zh-CN.md#读取-docx-和-pdf)。
 
 ## 布线前核对端口
 

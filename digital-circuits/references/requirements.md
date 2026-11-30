@@ -10,7 +10,7 @@ Run these commands from the skill folder with Python 3.9 or later. Only simulati
 python scripts/digital_project.py read-spec device-spec.pptx --out device-spec.md
 ```
 
-`read-spec` also accepts UTF-8 TXT and Markdown. For PowerPoint it follows presentation order and preserves paragraph order within each shape, editable equation text, common exponent, index and fraction layouts, and table rows. Open the original slide to read diagrams, merged headers, image-only text, or equations marked for visual review. For other document formats, use the available reader and retain the section, page or drawing reference when recording a requirement.
+`read-spec` also accepts DOCX, PDF, UTF-8 TXT and Markdown. For PowerPoint it follows presentation order and preserves paragraph order within each shape, editable equation text, common exponent, index and fraction layouts, and table rows. Open the original slide to read diagrams, merged headers, image-only text, or equations marked for visual review. See [Word and PDF extraction, including scan OCR](programs.md#read-word-and-pdf-specifications).
 
 ## Compare ports before routing
 

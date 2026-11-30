@@ -6,7 +6,9 @@
 
 ## 能做什么
 
-- 从项目规格提取信息，保留 PowerPoint 公式与表格行。布线前对照规格接口、测试表头和现有端口。
+- 读取 PPTX、DOCX 和 PDF 规格，保留幻灯片或页码，支持扫描 PDF 的 OCR。布线前对照规格接口、测试表头和现有端口。
+- 用 customasm 生成并检查 Intel HEX，注入指定的 Digital ROM，验证时钟边沿和有序写入事件。
+- 核对原模板的元件、属性、引脚和连线，并检查交付 ZIP 的名称和文件清单。
 - 根据用户需求和已有电路整理引脚级接线计划，明确位宽、时钟沿和复位行为。
 - 查询原生元件，根据元件和端点描述直接生成可编辑的分层 `.dig`。见[建图格式](digital-circuits/references/build.zh-CN.md)。
 - 用普通导线布线，回读 Digital 的实际网络。即使没有测试表，预检也会检查模型创建、端口位宽和明确的普通驱动冲突。
@@ -54,7 +56,7 @@ python digital-circuits/scripts/digital_project.py verify .\path\to\main.dig --j
 
 ## 可选的 MCP 服务
 
-用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务提供 `read_spec`、`check_interface`、`catalog`、`build`、`inspect`、`route`、`preflight`、`verify` 和 `package`。原生模型工具和建图需要完整的 JDK 11 或更新版本。
+用 Python 3.10+ 安装可选 SDK，然后在支持 MCP 的宿主里通过 stdio 启动本地服务。服务也提供 `template_check` 和 `check_submission`。在服务端指定 `--customasm` 可为受信项目启用 `assemble` 和 `verify` 的汇编套件。原生模型工具和建图需要完整的 JDK 11 或更新版本。见 [程序、文档和交付命令](digital-circuits/references/programs.zh-CN.md)。
 
 ```powershell
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt

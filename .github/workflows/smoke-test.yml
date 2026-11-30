@@ -61,3 +61,15 @@ jobs:
       - name: Verify declarative build, electrical diagnostics and startup firmware
         if: matrix.java != '8'
         run: python tests/priority.py --jar Digital.jar
+      - name: Verify assembly, starter protection, archive contracts and document OCR
+        if: matrix.mcp
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://github.com/hlorenzi/customasm/releases/download/v0.14.2/customasm_v0.14.2_linux_musl.zip -o customasm.zip
+          echo 'b3cb585c320e4b625735145ac70201606ec4cd9879fa6181b1b6024a28095109  customasm.zip' | sha256sum -c -
+          unzip -p customasm.zip customasm > customasm
+          chmod +x customasm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr
+          python -m pip install 'pypdf>=5' reportlab 'Pillow>=10.1'
+          python tests/acceptance.py --jar Digital.jar --customasm ./customasm --ocr

@@ -62,4 +62,4 @@ The host launches the local server over stdio. Use the configuration format your
 }
 ```
 
-Paths passed to tools are resolved from the configured `--root`. The server exposes `read_spec`, `check_interface`, `inspect`, `route`, `verify` and `package`. Pass the JSON scenario with the `peripherals` option of `verify`.
+Paths passed to tools are resolved from the configured `--root`. Pass the JSON scenario with the `peripherals` option of `verify`. For a trusted project's assembly sources and includes, add `--customasm`, followed by the executable path, to the server arguments. This enables the `assemble` tool and the `assembly` option of `verify`. See [program and delivery checks](programs.md) for the JSON formats.

@@ -6,7 +6,9 @@
 
 ## What it does
 
-- Reads project specifications, including PowerPoint equations and table rows. Compares expected ports and test headers with an existing circuit before routing.
+- Reads PPTX, DOCX and PDF specifications with page or slide context and optional PDF OCR. Compares expected ports and test headers with an existing circuit before routing.
+- Assembles customasm programs into checked Intel HEX, runs them in a named Digital ROM, and checks clock-phase assertions and ordered writes.
+- Checks starter components, attributes, pins and nets and validates exact submission ZIP filenames and contents.
 - Guides an agent from a request or starter files to a pin-level wiring plan with explicit signal widths, clock edges, and reset behavior.
 - Lists native components and builds editable, hierarchical `.dig` projects from named components and pin endpoints. See the [build format](digital-circuits/references/build.md).
 - Routes ordinary wires and reads the finished nets back into Digital. Preflight also checks model construction, port widths and definite driver conflicts, even without test vectors.
@@ -55,7 +57,7 @@ Digital v0.31 is the reference version. Native pin and net inspection uses JDK 1
 
 ## Optional MCP tools
 
-With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It exposes `read_spec`, `check_interface`, `catalog`, `build`, `inspect`, `route`, `preflight`, `verify`, and `package`. Native model tools and building require a full JDK 11 or later.
+With Python 3.10+, install the optional SDK and configure your MCP host to launch the local stdio server. It also offers `template_check` and `check_submission`. Set the server's `--customasm` executable to enable `assemble` and assembly suites in `verify` for trusted project sources. Native model tools and building require a full JDK 11 or later. See the [program, document and delivery commands](digital-circuits/references/programs.md).
 
 ```sh
 python -m pip install -r digital-circuits/scripts/requirements-mcp.txt

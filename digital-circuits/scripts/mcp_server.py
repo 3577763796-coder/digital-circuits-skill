@@ -14,7 +14,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 CLI = Path(__file__).with_name('digital_project.py').resolve()
 
 
-def build_server(root, jar, java, nashorn, timeout):
+def build_server(root, jar, java, nashorn, timeout, customasm=None):
     mcp = FastMCP('digital-circuits', instructions='Inspect, route, and verify local Digital .dig projects.')
     engine = ['--jar', str(jar), '--java', java]
     if nashorn:
@@ -75,9 +75,11 @@ def build_server(root, jar, java, nashorn, timeout):
         return run('package', args)
 
     @mcp.tool()
-    def read_spec(spec: str, output: str | None = None) -> dict[str, str]:
-        """Read a text or PowerPoint specification, preserving slide and table context."""
+    def read_spec(spec: str, output: str | None = None, ocr: str | None = None, ocr_lang: str = 'eng') -> dict[str, str]:
+        """Read text, PowerPoint, Word or PDF; optionally OCR missing or all PDF pages."""
         args = [project_path(spec)]
+        if ocr is not None:
+            args.extend(['--ocr', ocr, '--ocr-lang', ocr_lang])
         if output is not None:
             args.extend(['--out', project_path(output)])
         return run('read-spec', args)
@@ -90,6 +92,32 @@ def build_server(root, jar, java, nashorn, timeout):
             if path is not None:
                 args.extend([flag, project_path(path)])
         return run('check-interface', args)
+
+    @mcp.tool()
+    def template_check(original: str, candidate: str, allow_attributes: list[str] | None = None) -> dict[str, str]:
+        """Check that a candidate preserves original components, attributes, pins and electrical nets."""
+        args = [project_path(original), project_path(candidate), *engine]
+        for attribute in allow_attributes or []:
+            args.append(f'--allow-attribute={attribute}')
+        return run('template-check', args)
+
+    @mcp.tool()
+    def check_submission(archive: str, contract: str) -> dict[str, str]:
+        """Validate a ZIP filename and exact required or optional contents."""
+        return run('check-submission', [project_path(archive), '--contract', project_path(contract)])
+
+    if customasm:
+        @mcp.tool()
+        def assemble(sources: list[str], output: str, word_bits: int = 16,
+                     expected_hex: str | None = None, legacy: bool = False) -> dict[str, str]:
+            """Assemble trusted project sources using the host-configured customasm executable."""
+            args = [*(project_path(source) for source in sources), '--out', project_path(output),
+                    '--customasm', customasm, '--word-bits', str(word_bits)]
+            if expected_hex is not None:
+                args.extend(['--expect-hex', project_path(expected_hex)])
+            if legacy:
+                args.append('--legacy')
+            return run('assemble', args)
 
     @mcp.tool()
     def route(layout: str, plan: str, output: str, pins: str | None = None, grid: int = 20,
@@ -119,13 +147,18 @@ def build_server(root, jar, java, nashorn, timeout):
                local_project: bool = False, strict: bool = False,
                cycles: str | None = None, baseline: str | None = None,
                peripherals: str | None = None, preflight: bool = False,
-               trace_out: str | None = None) -> dict[str, str]:
-        """Run native Digital tests or a text test table, with optional net and subcircuit checks."""
+               trace_out: str | None = None, assembly: str | None = None) -> dict[str, str]:
+        """Run tests, processor or peripheral scenarios, and optional project structure checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
-                           ('--baseline', baseline), ('--peripherals', peripherals), ('--trace-out', trace_out)]:
+                           ('--baseline', baseline), ('--peripherals', peripherals), ('--trace-out', trace_out),
+                           ('--assembly', assembly)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
+        if assembly is not None:
+            if not customasm:
+                raise ToolError('Start the MCP server with --customasm to allow trusted assembly sources.')
+            args.extend(['--customasm', customasm])
         if expect_tests is not None:
             args.extend(['--expect-tests', str(expect_tests)])
         if no_tunnels:
@@ -148,6 +181,7 @@ def main():
     parser.add_argument('--java', default='java')
     parser.add_argument('--nashorn', type=Path, help='Optional Java 8 Nashorn JAR')
     parser.add_argument('--call-timeout', type=float, default=180)
+    parser.add_argument('--customasm', help='Enable assembly of trusted sources and their includes using this executable')
     args = parser.parse_args()
     root = args.root.expanduser().resolve()
     jar = args.jar.expanduser().resolve()
@@ -155,7 +189,10 @@ def main():
         parser.error('Use an existing --root directory and --jar file and a positive --call-timeout.')
     java = str(Path(args.java).expanduser().resolve()) if Path(args.java).parent != Path('.') or args.java.startswith('.') else args.java
     nashorn = args.nashorn.expanduser().resolve() if args.nashorn else None
-    build_server(root, jar, java, nashorn, args.call_timeout).run(transport='stdio')
+    customasm = args.customasm
+    if customasm and (Path(customasm).parent != Path('.') or customasm.startswith('.')):
+        customasm = str(Path(customasm).expanduser().resolve())
+    build_server(root, jar, java, nashorn, args.call_timeout, customasm).run(transport='stdio')
 
 
 if __name__ == '__main__':
