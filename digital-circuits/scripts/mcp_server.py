@@ -67,9 +67,12 @@ def build_server(root, jar, java, nashorn, timeout, customasm=None):
         return run('preflight', [project_path(circuit), *engine])
 
     @mcp.tool()
-    def package(circuit: str, output: str, include: list[str] | None = None) -> dict[str, str]:
-        """Archive resolved project files, then reopen the circuit after a clean extraction."""
+    def package(circuit: str, output: str, include: list[str] | None = None,
+                startup_test: str | None = None) -> dict[str, str]:
+        """Archive resolved files and optionally run a startup scenario on the extracted project's own firmware."""
         args = [project_path(circuit), *engine, '--out', project_path(output)]
+        if startup_test is not None:
+            args.extend(['--startup-test', project_path(startup_test)])
         for path in include or []:
             args.extend(['--include', path])
         return run('package', args)
@@ -94,9 +97,12 @@ def build_server(root, jar, java, nashorn, timeout, customasm=None):
         return run('check-interface', args)
 
     @mcp.tool()
-    def template_check(original: str, candidate: str, allow_attributes: list[str] | None = None) -> dict[str, str]:
-        """Check that a candidate preserves original components, attributes, pins and electrical nets."""
+    def template_check(original: str, candidate: str, allow_attributes: list[str] | None = None,
+                       protect_startup: str | None = None) -> dict[str, str]:
+        """Protect components and nets. Set protect_startup to 'settings' or 'firmware' for boot checks."""
         args = [project_path(original), project_path(candidate), *engine]
+        if protect_startup is not None:
+            args.extend(['--protect-startup', protect_startup])
         for attribute in allow_attributes or []:
             args.append(f'--allow-attribute={attribute}')
         return run('template-check', args)

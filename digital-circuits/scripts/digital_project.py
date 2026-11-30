@@ -148,8 +148,23 @@ def package(args):
         raise ValueError('Use a new .zip output path.')
     before = digest(main)
     snapshot = inspect_native(args, main, project=True)
+    scenario = document(existing_file(args.startup_test)) if args.startup_test else None
+    if args.startup_test:
+        cases = scenario.get('cases') if isinstance(scenario, dict) else None
+        if not isinstance(cases, list) or not cases or any(not isinstance(case, dict) for case in cases):
+            raise ValueError('The startup test needs a nonempty list of scenario cases.')
+        if any('program' in case for case in cases):
+            raise ValueError('Startup tests must use packaged firmware. Remove the case program override.')
+
+    def test_startup(circuit):
+        with TemporaryDirectory(prefix='digital-boot-test-') as directory:
+            spec = Path(directory)/'scenario.json'
+            write_json(spec, scenario)
+            run_peripherals(args, circuit, spec=spec)
+
     archive_project(main, output, {'sha256': before, **snapshot}, args.include,
-                    lambda circuit: inspect_native(args, circuit, project=True))
+                    lambda circuit: inspect_native(args, circuit, project=True),
+                    test_startup if args.startup_test else None)
 
 
 def read_spec(args):
@@ -187,7 +202,7 @@ def template_check(args):
     load_circuit(original)
     load_circuit(candidate)
     guard_template(original, candidate, inspect_native(args, original, project=True),
-                   inspect_native(args, candidate, project=True), args.allow_attribute)
+                   inspect_native(args, candidate, project=True), args.allow_attribute, args.protect_startup)
 
 
 def check_submission(args):
@@ -482,7 +497,7 @@ def run_peripherals(args, main, spec=None, program_root=None):
     runner = [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
               str(SCRIPTS/'PeripheralTest.java'), str(main), str(spec)]
     program_args = [str(program_root)] if program_root is not None else []
-    if not args.trace_out:
+    if not getattr(args, 'trace_out', None):
         command(args, [*runner, *(['', *program_args] if program_args else [])], main.parent, encoding='utf-8')
         return
     output = absolute_path(args.trace_out)
@@ -625,6 +640,7 @@ def parser():
             sub.add_argument('--out', required=True, help='New directory for finished .dig sheets')
         elif task is package:
             sub.add_argument('--out', required=True)
+            sub.add_argument('--startup-test', help='Run peripheral scenarios on the clean extraction using its own firmware')
             sub.add_argument('--include', action='append', default=[], help='Extra project-relative file, repeat as needed')
         elif task is inspect:
             sub.add_argument('--out', required=True)
@@ -665,6 +681,8 @@ def parser():
     sub.add_argument('--timeout', default=30, type=float)
     sub.set_defaults(run=assemble)
     sub = operations.add_parser('template-check', help='Protect the starter components, pins and connected nets')
+    sub.add_argument('--protect-startup', choices=('settings', 'firmware'),
+                     help='Check preload, byte order and program path, optionally verify original firmware hashes')
     sub.add_argument('original')
     sub.add_argument('candidate')
     sub.add_argument('--allow-attribute', action='append', default=[], help='Allow LABEL.ATTRIBUTE or #INDEX.ATTRIBUTE')

@@ -2,7 +2,7 @@
 name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 metadata:
-  version: "0.5.0"
+  version: "0.5.1"
 ---
 
 # Digital circuits
@@ -18,6 +18,7 @@ metadata:
 
 - Reuse suitable starter subcircuits. For multi-file delivery, use `package` to collect the main `.dig`, the subcircuits Digital actually resolves, and configured HDL and auto-reload ROM files. Keep their relative paths. Enforce ordinary wiring in each reachable circuit when the task requires it.
 - When extending a protected starter, keep a pristine copy and run `template-check` against each protected sheet. Give explicit exceptions for editable attributes. Use `check-submission` when delivery requires an exact ZIP filename and file list.
+- If the starter's boot configuration matters, use `template-check --protect-startup settings`. Select `firmware` when the original external images must also match. For a bootable delivery, pass a known startup scenario to `package --startup-test` to exercise the extracted ZIP with its own firmware.
 - For a new circuit, use `catalog` to look up native component types and attributes, then use `build` with named pin endpoints and optional hierarchy. See the [build format](references/build.md) or [中文说明](references/build.zh-CN.md). Use Digital's checked pin geometry when directly editing an existing `.dig`.
 - Group components along the signal flow and reserve channels for buses, clocks, and feedback. Emit wire endpoints at bends and junctions. Keep unrelated crossings independent. For a localized edit, preserve unrelated geometry and compare the resulting netlist.
 - For a dense sheet, name the functional zones and give critical nets preferred channels in `route --guides`. Request `--report`, trace the worst detour from its reported source to destination in the SVG, and compare another placement when it obscures the signal flow. Inspect shared clocks separately from point-to-point data paths.
@@ -29,7 +30,7 @@ metadata:
 1. Run `verify --preflight` on the finished circuit with JDK 11 or later. Compare planned pin groups to native nets and check the model even when no test cases are available. Export SVG when placement or readability needs checking.
 2. Run the supplied tests. Pass literal TXT, TSV or CSV vectors to `verify --tests` with their original signal names, row order and high-impedance values. When the task has no tests, derive expected results independently from the requirements. Choose edge cases that fit the circuit, such as branch outcomes, reset, enable, timing or wraparound.
 3. Use `assemble` to validate customasm output or `verify --assembly` to compile each source case and inject its HEX into a named top-level ROM. Check instruction and macro encodings against hand-derived words or supplied HEX, then assert observable behavior in Digital. See [program and delivery checks](references/programs.md) or [中文说明](references/programs.zh-CN.md).
-4. For processor and peripheral behavior, assert signals before and after clock edges and check the ordered address/data sequence of every write event. Choose cases that exercise register aliasing, nested returns, flags or invalid writes when relevant. Use `verify --assembly` for assembly sources, or `verify --peripherals` for a finished image or hardware-only case. Use `--trace-out` to capture the latest samples.
+4. For processor and peripheral behavior, assert signals before and after clock edges and check the ordered address/data sequence of every write event. For a forbidden event, exercise the intended interval and check its reported sample count. Choose cases that exercise register aliasing, nested returns, flags or invalid writes when relevant. Use `verify --assembly` for assembly sources, or `verify --peripherals` for a finished image or hardware-only case. Use `--trace-out` to capture the latest samples.
 5. Run functional tests from a clean extraction of the delivery. `package` already reopens the project to check its references. Report the entry file and the tests actually run. See [packaging and peripheral scenarios](references/projects.md) or [中文说明](references/projects.zh-CN.md).
 
 For a complete project plan, use `verify --plan plan.json --strict`. Declare intentionally unused pins with `"net": null` from the design intent. Keep partial-plan checks for local edits. For single-clock state, supply independent expected values with `--cycles cycles.json`. Exercise consecutive transactions, a held or disabled write, address wrap, and reset during a write when the design has a reset. A test wrapper can expose internal states and peripheral handshakes as ports. See the [formats and examples](references/complex.md) or [中文示例](references/complex.zh-CN.md).

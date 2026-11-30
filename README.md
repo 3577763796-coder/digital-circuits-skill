@@ -9,6 +9,7 @@
 - Reads PPTX, DOCX and PDF specifications with page or slide context and optional PDF OCR. Compares expected ports and test headers with an existing circuit before routing.
 - Assembles customasm programs into checked Intel HEX, runs them in a named Digital ROM, and checks clock-phase assertions and ordered writes.
 - Checks starter components, attributes, pins and nets and validates exact submission ZIP filenames and contents.
+- Reports actual samples for forbidden events, can protect startup settings and firmware hashes, and can run a boot scenario on the extracted delivery ZIP.
 - Guides an agent from a request or starter files to a pin-level wiring plan with explicit signal widths, clock edges, and reset behavior.
 - Lists native components and builds editable, hierarchical `.dig` projects from named components and pin endpoints. See the [build format](digital-circuits/references/build.md).
 - Routes ordinary wires and reads the finished nets back into Digital. Preflight also checks model construction, port widths and definite driver conflicts, even without test vectors.

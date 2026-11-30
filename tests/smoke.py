@@ -108,6 +108,8 @@ async def mcp_smoke(folder, java, jar):
             (folder/'spec.md').write_text('Compute A AND B.', encoding='utf-8')
             (folder/'vectors.txt').write_text('A B Y\n0 1 0\n1 1 1\n', encoding='utf-8')
             (folder/'contract.json').write_text('{"required":["and_gate.dig","vectors.txt"]}', encoding='utf-8')
+            (folder/'boot.json').write_text('{"cases":[{"name":"Boot","steps":[{"inputs":{"A":1,"B":1},'
+                                            '"signals":{"Y":1}}]}]}', encoding='utf-8')
             calls = [
                 ('catalog', {'part': 'And', 'output': 'and-component.json'}),
                 ('read_spec', {'spec': 'spec.md', 'output': 'extracted.md'}),
@@ -120,8 +122,9 @@ async def mcp_smoke(folder, java, jar):
                             'baseline': 'pins.json'}),
                 ('verify', {'circuit': 'and_gate.dig', 'tests': 'vectors.txt', 'expect_tests': 1}),
                 ('preflight', {'circuit': 'and_gate.dig'}),
-                ('package', {'circuit': 'and_gate.dig', 'output': 'project.zip', 'include': ['vectors.txt']}),
-                ('template_check', {'original': 'layout.dig', 'candidate': 'and_gate.dig'}),
+                ('package', {'circuit': 'and_gate.dig', 'output': 'project.zip', 'include': ['vectors.txt'],
+                             'startup_test': 'boot.json'}),
+                ('template_check', {'original': 'layout.dig', 'candidate': 'and_gate.dig', 'protect_startup': 'settings'}),
                 ('check_submission', {'archive': 'project.zip', 'contract': 'contract.json'}),
                 ('route', {'layout': 'and_gate.dig', 'plan': 'plan.json', 'output': 'revised.dig',
                            'replace_nets': ['Y']}),

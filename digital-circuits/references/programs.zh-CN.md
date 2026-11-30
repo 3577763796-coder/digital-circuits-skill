@@ -17,15 +17,23 @@ python digital_project.py verify main.dig --jar Digital.jar --assembly suite.jso
 
 在 `phases` 中用 `before`、`rising`、`falling` 分别验证上升沿前、上升沿后和下降沿后的稳定信号。一个步骤里的断言会应用到它实际推进的每个时钟周期。`events` 按匹配条件检查事件的顺序和次数，`"expect": []` 可验证禁止写入等条件。同步设备的写地址和数据通常在捕获边沿前采样。根据 ISA 加入同寄存器别名、嵌套返回、标志位和 MMIO 等用例。原生场景运行器需要 JDK 11 或更新版本。
 
+每条事件规则会报告时钟阶段、实际采样次数和匹配次数。若 `until` 一开始就满足，导致整个用例跳过所有时钟，零次采样将判为失败。验证连续八个周期禁止写入时，应看到八次采样、零次匹配。
+
 ## 核对模板和 ZIP
 
 ```text
 python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar
 python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar --allow-attribute Program.lastDataFile
+python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar --protect-startup firmware
+python digital_project.py package project/main.dig --jar Digital.jar --out build-42.zip --startup-test boot.json
 python digital_project.py check-submission build-42.zip --contract submission.json
 ```
 
 对每张受保护的电路图分别检查，并保留原始图及依赖作为基准。检查覆盖元件类型、标签、保护属性、引脚、直接引用的子电路接口和已有电气连接。允许增加元件或从已有网络分支。属性例外使用唯一元件标签，或从 0 开始的 `#INDEX.ATTRIBUTE`。ZIP 合同用 `required` 和 `allowed` 指定精确的必需和可选路径，用可选的 `archive_pattern` 匹配整个压缩包文件名。完成打包后，解压到新目录并重新运行功能测试。
+
+`--protect-startup settings` 核对该图的预加载开关、字节序和启动文件引用。`firmware` 还会核对原工程实际引用的外部程序及 ROM 数据的解析路径和 SHA-256。对照用的原工程应保留自己的固件副本。
+
+`boot.json` 使用外设场景格式，写入从规格推导的启动结果。若 ROM 的地址输入为 A、输出为 Y，可用 `{"cases":[{"name":"Boot word","steps":[{"inputs":{"A":3},"signals":{"Y":4}}]}]}`。处理器可以推进时钟，再检查首次输出或设备写入。打包命令解压到临时目录，用包内的固件执行场景，通过后才写出最终 ZIP。启动用例中的 `program` 覆盖会报错。MCP 对应参数为 `template_check` 的 `protect_startup` 和 `package` 的 `startup_test`。
 
 ## 读取 DOCX 和 PDF
 

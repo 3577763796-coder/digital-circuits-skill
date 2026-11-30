@@ -317,6 +317,7 @@ public final class PeripheralTest {
         private final String phase;
         private final JSONObject when;
         private final JSONArray expected;
+        private long samples;
         private int seen;
 
         Events(JSONObject rule) {
@@ -331,17 +332,20 @@ public final class PeripheralTest {
         int sample(Model model, String phaseNow, long tick) {
             if (!phase.equals(phaseNow))
                 return 0;
+            samples++;
             for (String label : when.keySet())
                 if (!matches(signal(model, label), when.get(label), label))
                     return 0;
             String location = "Tick " + tick + " " + phase + ", event '" + name + "' #" + (seen + 1);
-            require(seen < expected.length(), location + ": unexpected extra event.");
+            require(seen < expected.length(), location + ": unexpected extra event at sample " + samples + ".");
             return 1 + checkSignals(model, expected.getJSONObject(seen++), location);
         }
 
         void finish() {
-            require(seen == expected.length(), "Event '" + name + "': expected " + expected.length()
-                    + " occurrences, observed " + seen + ".");
+            String counts = "Event '" + name + "' (" + phase + "): " + samples + " samples, " + seen + " matches";
+            require(samples > 0, counts + ". Run at least one tick at this phase.");
+            require(seen == expected.length(), counts + ", expected " + expected.length() + " matches.");
+            System.out.println(counts + ".");
         }
     }
 
@@ -476,7 +480,8 @@ public final class PeripheralTest {
             System.out.println(name + ": passed (" + checked + " checked values)");
             return checked;
         } catch (IllegalArgumentException | JSONException error) {
-            throw new IllegalArgumentException(name + ", step " + (index + 1) + ": " + error.getMessage(), error);
+            String location = index < steps.length() ? "step " + (index + 1) : "end of case";
+            throw new IllegalArgumentException(name + ", " + location + ": " + error.getMessage(), error);
         } finally {
             if (trace != null && !trace.watched.isEmpty())
                 traces.put(new JSONObject().put("case", name).put("samples", new JSONArray(trace.samples)));

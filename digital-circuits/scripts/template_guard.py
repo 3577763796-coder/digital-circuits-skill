@@ -7,6 +7,47 @@ from zipfile import ZipFile
 import re
 import stat
 
+from project_files import require_assets
+
+
+def startup_settings(sheet):
+    settings = {entry[0].text: entry[1].text or '' for entry in
+                ET.parse(sheet).findall('./attributes/entry') if len(entry) == 2}
+    return {
+        'preloadProgram': settings.get('preloadProgram', 'false').lower() == 'true',
+        'bigEndianSetting': settings.get('bigEndianSetting', 'false').lower() == 'true',
+        'preloadProgramFile': settings.get('preloadProgramFile', '').replace('\\', '/'),
+    }
+
+
+def firmware_sources(sheet, snapshot):
+    kinds = {'program HEX', 'ROM manager', 'ROM data'}
+    require_assets({'unresolved_assets': [use for use in snapshot['unresolved_assets'] if use['kind'] in kinds]})
+    sources = {}
+    for path, record in snapshot['assets'].items():
+        for use in record['uses']:
+            if use['kind'] in kinds:
+                location = None if use['sheet'] == sheet.name else use['sheet']
+                role = (location, use['kind'], use['label'], use['reference'].replace('\\', '/'))
+                sources[role] = (path, record['sha256'])
+    return sources
+
+
+def check_startup(original, candidate, old_snapshot, new_snapshot, mode):
+    old, new = startup_settings(original), startup_settings(candidate)
+    for key, expected in old.items():
+        if expected != new[key]:
+            raise ValueError(f'Protected startup setting {key}: expected {expected!r}, observed {new[key]!r}.')
+    if mode == 'firmware':
+        expected = firmware_sources(original, old_snapshot)
+        actual = firmware_sources(candidate, new_snapshot)
+        for role, (path, checksum) in expected.items():
+            if actual.get(role) != (path, checksum):
+                raise ValueError(f'Protected firmware {path!r} ({role[1]}, {role[2]}): expected SHA-256 {checksum}, '
+                                 f'observed {actual.get(role, "no active reference")}.')
+        print(f'Protected firmware verified: {len(set(expected.values()))} referenced file(s).')
+    print('Protected startup settings verified.')
+
 
 def tree_signature(node):
     text = node.text or ''
@@ -71,7 +112,7 @@ def compare_elements(before, after, allowed):
     return mapped
 
 
-def guard_template(original, candidate, old_snapshot, new_snapshot, allow_attributes):
+def guard_template(original, candidate, old_snapshot, new_snapshot, allow_attributes, protect_startup=None):
     before, after = placed_elements(original), placed_elements(candidate)
     mapped = compare_elements(before, after, allowances(before, allow_attributes))
     old_native, new_native = old_snapshot['elements'], new_snapshot['elements']
@@ -104,6 +145,8 @@ def guard_template(original, candidate, old_snapshot, new_snapshot, allow_attrib
             first = target_nets[value]
             raise ValueError(f'Two protected template networks were merged: {first}, {endpoints[0][0]}.')
         target_nets[value] = endpoints[0][0]
+    if protect_startup:
+        check_startup(original, candidate, old_snapshot, new_snapshot, protect_startup)
     print(f'Template preserved: {len(mapped)} original components and {len(original_nets)} connected networks.')
 
 

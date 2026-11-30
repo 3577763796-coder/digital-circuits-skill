@@ -77,19 +77,57 @@ def startup(root, run):
     run('inspect', 'startup/placed.dig', '--out', 'startup-pins.json')
     run('route', 'startup/placed.dig', '--pins', 'startup-pins.json', '--plan', 'startup-plan.json',
         '--out', 'startup/main.dig')
-    run('package', 'startup/main.dig', '--out', 'startup.zip')
-    with ZipFile(root/'startup.zip') as archive:
-        assert set(archive.namelist()) == {'main.dig', 'image.hex'}
-        archive.extractall(root/'clean')
     steps = [{'inputs': {'A': 3}, 'signals': {'Y': 4}}]
     request = {'trace': ['A', 'Y'], 'cases': [{'name': 'Startup', 'steps': steps}]}
     write(root/'scenario.json', request)
+    log = run('package', 'startup/main.dig', '--out', 'startup.zip', '--startup-test', 'scenario.json')
+    assert 'Startup scenario passed on the clean extraction' in log
+    with ZipFile(root/'startup.zip') as archive:
+        assert set(archive.namelist()) == {'main.dig', 'image.hex'}
+        archive.extractall(root/'clean')
+    compare = ('template-check', 'startup/main.dig', 'clean/main.dig')
+    run(*compare, '--protect-startup', 'firmware')
     run('verify', 'clean/main.dig', '--local-project', '--peripherals', 'scenario.json', '--trace-out', 'trace.json')
     steps[0]['signals']['Y'] = 0
     write(root/'scenario.json', request)
     run('verify', 'clean/main.dig', '--peripherals', 'scenario.json', '--trace-out', 'failed-trace.json',
         error="signal 'Y' expected 0, observed 4")
     assert json.loads((root/'trace.json').read_text()) == json.loads((root/'failed-trace.json').read_text())
+    (root/'clean/image.hex').write_text('v2.0 raw\n1 2 3 9\n', encoding='ascii')
+    run(*compare, '--protect-startup', 'settings')
+    run(*compare, '--protect-startup', 'firmware', error="Protected firmware 'image.hex'")
+    steps[0]['signals']['Y'] = 4
+    write(root/'scenario.json', request)
+    run('package', 'clean/main.dig', '--out', 'bad-boot.zip', '--startup-test', 'scenario.json',
+        error="signal 'Y' expected 4, observed 9")
+    assert not (root/'bad-boot.zip').exists()
+    request['cases'][0]['program'] = {'file': 'replacement.hex'}
+    write(root/'override.json', request)
+    run('package', 'startup/main.dig', '--out', 'override.zip', '--startup-test', 'override.json',
+        error='program override')
+    assert not (root/'override.zip').exists()
+    tree = ET.parse(project/'main.dig')
+    settings = tree.find('attributes')
+    reference = settings.find("entry[string='preloadProgramFile']/file")
+    reference.text = 'replacement.hex'
+    tree.write(root/'clean/main.dig', encoding='utf-8')
+    run(*compare)
+    run(*compare, '--protect-startup', 'settings', error='Protected startup setting preloadProgramFile')
+    reference.text = 'image.hex'
+    preload = settings.find("entry[string='preloadProgram']/boolean")
+    preload.text = 'false'
+    tree.write(root/'clean/main.dig', encoding='utf-8')
+    run(*compare, '--protect-startup', 'settings', error='Protected startup setting preloadProgram')
+    preload.text = 'true'
+    entry = ET.SubElement(settings, 'entry')
+    ET.SubElement(entry, 'string').text = 'bigEndianSetting'
+    endian = ET.SubElement(entry, 'boolean')
+    endian.text = 'true'
+    tree.write(root/'clean/main.dig', encoding='utf-8')
+    run(*compare, '--protect-startup', 'settings', error='Protected startup setting bigEndianSetting')
+    endian.text = 'false'
+    tree.write(root/'clean/main.dig', encoding='utf-8')
+    run(*compare, '--protect-startup', 'settings')
 
 
 def stock_library(root, jar, java):

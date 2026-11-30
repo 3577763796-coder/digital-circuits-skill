@@ -77,12 +77,24 @@ def firmware(root, run, customasm):
              'clock': 'Clk', 'trace': ['Addr', 'Write', 'Q'], 'cases': cases}
     write(root/'suite.json', suite)
     verify = ('verify', 'main.dig', '--assembly', 'suite.json', '--customasm', customasm)
-    run(*verify, '--trace-out', 'trace.json')
+    log = run(*verify, '--trace-out', 'trace.json')
+    assert "Event 'register writes' (rising): 4 samples, 2 matches." in log, log
     trace = json.loads((root/'trace.json').read_text(encoding='utf-8'))
     assert 'rising' in str(trace) and 'falling' in str(trace), trace
     writes[0]['expect'].pop()
     write(root/'suite.json', suite)
     run(*verify, error="Tick 4 rising, event 'register writes' #2: unexpected extra event")
+    quiet = {'name': 'forbid writes', 'phase': 'before', 'when': {'Write': 1}, 'expect': []}
+    step = {'inputs': {'Write': 0}, 'ticks': 8, 'signals': {'Q': 0}}
+    suite['cases'] = [{'name': 'Disabled', 'sources': ['first.asm'], 'steps': [step], 'events': [quiet]}]
+    write(root/'suite.json', suite)
+    assert "Event 'forbid writes' (before): 8 samples, 0 matches." in run(*verify)
+    for ticks, until in [(0, None), (8, {'signal': 'Q', 'value': 0})]:
+        step['ticks'] = ticks
+        if until is not None:
+            step['until'] = until
+        write(root/'suite.json', suite)
+        run(*verify, error="Event 'forbid writes' (before): 0 samples, 0 matches")
     (root/'oversize.asm').write_text('SET 0x42\n' * 5, encoding='ascii')
     suite['cases'] = [{'name': 'Oversized program', 'sources': ['oversize.asm'], 'steps': steps}]
     write(root/'suite.json', suite)

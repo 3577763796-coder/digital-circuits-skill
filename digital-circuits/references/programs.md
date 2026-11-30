@@ -45,15 +45,23 @@ An assembly suite uses the same step and peripheral fields as [peripheral scenar
 
 During every actual tick, `before` samples after inputs settle and before the rising transition. `rising` and `falling` sample after the model settles on the respective edge. A step's `phases` repeat on every tick in that step. A case event matches at its selected phase and compares the order and exact number of matches. With `"expect": []`, any match fails. Sample synchronous bus writes before the capture edge so their address and data describe the transaction the device sees. Design the test so it checks aliasing, nested returns, flags or unintended writes wherever the instruction set calls for them. Labels may refer to top-level signals or named probes. Use JDK 11 or later for the native scenario runner.
 
+Each event rule reports its clock phase, number of samples and number of matches. Zero samples fails the rule, including when an already satisfied `until` skips every tick. For a forbidden write over eight cycles, expect eight samples and zero matches.
+
 ## Protect a starter and validate a ZIP
 
 ```text
 python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar
 python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar --allow-attribute Program.lastDataFile
+python digital_project.py template-check starter/main.dig project/main.dig --jar Digital.jar --protect-startup firmware
+python digital_project.py package project/main.dig --jar Digital.jar --out build-42.zip --startup-test boot.json
 python digital_project.py check-submission build-42.zip --contract submission.json
 ```
 
 Compare each protected sheet with the original, keeping its original dependencies next to it. The check preserves component types, labels, protected attributes, pins, immediate subcircuit interfaces, and connected nets. It permits new elements or branches off existing nets. Use a unique label and attribute for a documented exception, or a zero-based `#INDEX.ATTRIBUTE` selector. Run functional tests separately.
+
+`--protect-startup settings` compares the sheet's program preload switch, byte order and configured program path. Choose `firmware` to also verify the resolved paths and SHA-256 hashes of the original active external program/ROM files. Keep a separate original project directory with its original files for this comparison.
+
+`boot.json` is a peripheral scenario with observations derived from the expected boot behavior. For example, a ROM with address input A and output Y might use `{"cases":[{"name":"Boot word","steps":[{"inputs":{"A":3},"signals":{"Y":4}}]}]}`. Use a clocked scenario for a processor. The package command runs it on a fresh extraction and writes the final ZIP only after it passes. A per-case `program` override is rejected. In MCP use `protect_startup` on `template_check` and `startup_test` on `package`.
 
 `submission.json` lists case-sensitive paths relative to the ZIP root. `archive_pattern` is an optional regular expression applied to the entire filename.
 
