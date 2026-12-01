@@ -108,6 +108,10 @@ async def mcp_smoke(folder, java, jar):
             (folder/'spec.md').write_text('Compute A AND B.', encoding='utf-8')
             (folder/'vectors.txt').write_text('A B Y\n0 1 0\n1 1 1\n', encoding='utf-8')
             (folder/'contract.json').write_text('{"required":["and_gate.dig","vectors.txt"]}', encoding='utf-8')
+            (folder/'reference.json').write_text(json.dumps({
+                'model': 'transactions', 'clock': 'A', 'steps': [{'inputs': {'B': 1}, 'ticks': 2}],
+                'streams': [{'name': 'sample', 'phase': 'rising', 'when': {'A': 1},
+                             'expected': [{'Y': 1}, {'Y': 1}]}]}), encoding='utf-8')
             (folder/'boot.json').write_text('{"cases":[{"name":"Boot","steps":[{"inputs":{"A":1,"B":1},'
                                             '"signals":{"Y":1}}]}]}', encoding='utf-8')
             calls = [
@@ -121,6 +125,8 @@ async def mcp_smoke(folder, java, jar):
                             'expect_tests': 1, 'svg': 'and_gate.svg', 'strict': True, 'cycles': 'cycles.json',
                             'baseline': 'pins.json'}),
                 ('verify', {'circuit': 'and_gate.dig', 'tests': 'vectors.txt', 'expect_tests': 1}),
+                ('verify', {'circuit': 'and_gate.dig', 'reference': 'reference.json', 'replay_out': 'replay.json'}),
+                ('verify', {'circuit': 'and_gate.dig', 'peripherals': 'replay.json'}),
                 ('preflight', {'circuit': 'and_gate.dig'}),
                 ('package', {'circuit': 'and_gate.dig', 'output': 'project.zip', 'include': ['vectors.txt'],
                              'startup_test': 'boot.json'}),

@@ -1,0 +1,374 @@
+{
+  "main": "FIFO.dig",
+  "sheets": {
+    "FIFO.dig": {
+      "components": {
+        "clk": {
+          "type": "In",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "rst": {
+          "type": "In",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "wr": {
+          "type": "In",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "rd": {
+          "type": "In",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "din": {
+          "type": "In",
+          "attributes": {
+            "Bits": 4
+          }
+        },
+        "empty": {
+          "type": "Out",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "full": {
+          "type": "Out",
+          "attributes": {
+            "Bits": 1
+          }
+        },
+        "dout": {
+          "type": "Out",
+          "attributes": {
+            "Bits": 4
+          }
+        },
+        "digit": {
+          "type": "Seven-Seg-Hex"
+        },
+        "pointOff": {
+          "type": "Const",
+          "attributes": {
+            "Value": 0
+          }
+        },
+        "occupancy": {
+          "type": "CounterPreset",
+          "attributes": {
+            "Bits": 3,
+            "maxValue": 4
+          }
+        },
+        "floor": {
+          "type": "Const",
+          "attributes": {
+            "Bits": 3,
+            "Value": 0
+          }
+        },
+        "capacity": {
+          "type": "Const",
+          "attributes": {
+            "Bits": 3,
+            "Value": 4
+          }
+        },
+        "neverLoad": {
+          "type": "Const",
+          "attributes": {
+            "Value": 0
+          }
+        },
+        "atEmpty": {
+          "type": "Comparator",
+          "attributes": {
+            "Bits": 3
+          }
+        },
+        "atFull": {
+          "type": "Comparator",
+          "attributes": {
+            "Bits": 3
+          }
+        },
+        "spaceLeft": {
+          "type": "Not"
+        },
+        "hasData": {
+          "type": "Not"
+        },
+        "running": {
+          "type": "Not"
+        },
+        "writeGate": {
+          "type": "And",
+          "attributes": {
+            "Inputs": 3
+          }
+        },
+        "readGate": {
+          "type": "And",
+          "attributes": {
+            "Inputs": 3
+          }
+        },
+        "oneTransfer": {
+          "type": "XOr"
+        },
+        "writePtr": {
+          "type": "CounterPreset",
+          "attributes": {
+            "Bits": 2,
+            "maxValue": 3
+          }
+        },
+        "readPtr": {
+          "type": "Counter",
+          "attributes": {
+            "Bits": 2
+          }
+        },
+        "countUp": {
+          "type": "Const",
+          "attributes": {
+            "Value": 0
+          }
+        },
+        "presetZero": {
+          "type": "Const",
+          "attributes": {
+            "Bits": 2,
+            "Value": 0
+          }
+        },
+        "readOn": {
+          "type": "Const",
+          "attributes": {
+            "Value": 1
+          }
+        },
+        "words": {
+          "type": "RAMDualAccess",
+          "attributes": {
+            "Bits": 4,
+            "AddrBits": 2
+          }
+        },
+        "ifEmpty": {
+          "type": "Multiplexer",
+          "attributes": {
+            "Bits": 4
+          }
+        },
+        "blank": {
+          "type": "Const",
+          "attributes": {
+            "Bits": 4,
+            "Value": 0
+          }
+        }
+      },
+      "nets": {
+        "clk": [
+          "clk.out",
+          "occupancy.C",
+          "writePtr.C",
+          "readPtr.C",
+          "words.C"
+        ],
+        "rst": [
+          "rst.out",
+          "running.in",
+          "occupancy.clr",
+          "writePtr.clr",
+          "readPtr.clr"
+        ],
+        "wr": [
+          "wr.out",
+          "writeGate.In_1"
+        ],
+        "rd": [
+          "rd.out",
+          "readGate.In_1"
+        ],
+        "din": [
+          "din.out",
+          "words.1Din"
+        ],
+        "head": [
+          "words.2D",
+          "ifEmpty.in_0"
+        ],
+        "empty": [
+          "atEmpty.=",
+          "hasData.in",
+          "empty.in",
+          "ifEmpty.sel"
+        ],
+        "full": [
+          "atFull.=",
+          "spaceLeft.in",
+          "full.in"
+        ],
+        "dout": [
+          "ifEmpty.out",
+          "dout.in",
+          "digit.d"
+        ],
+        "noPoint": [
+          "pointOff.out",
+          "digit.dp"
+        ],
+        "count": [
+          "occupancy.out",
+          "atEmpty.a",
+          "atFull.a"
+        ],
+        "minimum": [
+          "floor.out",
+          "atEmpty.b",
+          "occupancy.in"
+        ],
+        "maximum": [
+          "capacity.out",
+          "atFull.b"
+        ],
+        "holdLoad": [
+          "neverLoad.out",
+          "occupancy.ld"
+        ],
+        "available": [
+          "spaceLeft.out",
+          "writeGate.In_2"
+        ],
+        "valid": [
+          "hasData.out",
+          "readGate.In_2"
+        ],
+        "enabled": [
+          "running.out",
+          "writeGate.In_3",
+          "readGate.In_3"
+        ],
+        "push": [
+          "writeGate.out",
+          "oneTransfer.In_1",
+          "writePtr.en",
+          "words.str"
+        ],
+        "pop": [
+          "readGate.out",
+          "oneTransfer.In_2",
+          "occupancy.dir",
+          "readPtr.en"
+        ],
+        "adjust": [
+          "oneTransfer.out",
+          "occupancy.en"
+        ],
+        "writeAddr": [
+          "writePtr.out",
+          "words.1A"
+        ],
+        "readAddr": [
+          "readPtr.out",
+          "words.2A"
+        ],
+        "increment": [
+          "countUp.out",
+          "writePtr.ld",
+          "writePtr.dir"
+        ],
+        "preset": [
+          "presetZero.out",
+          "writePtr.in"
+        ],
+        "readEnable": [
+          "readOn.out",
+          "words.ld"
+        ],
+        "emptyWord": [
+          "blank.out",
+          "ifEmpty.in_1"
+        ]
+      },
+      "open": [
+        "atEmpty.<",
+        "atEmpty.>",
+        "atFull.<",
+        "atFull.>",
+        "occupancy.ovf",
+        "writePtr.ovf",
+        "readPtr.ovf",
+        "words.1D"
+      ],
+      "partition": {
+        "groups": {
+          "Control": [
+            "occupancy",
+            "floor",
+            "capacity",
+            "neverLoad",
+            "atEmpty",
+            "atFull",
+            "spaceLeft",
+            "hasData",
+            "running",
+            "writeGate",
+            "readGate",
+            "oneTransfer"
+          ],
+          "Storage": [
+            "writePtr",
+            "readPtr",
+            "countUp",
+            "presetZero",
+            "readOn",
+            "words"
+          ],
+          "Readout": [
+            "ifEmpty",
+            "blank"
+          ]
+        },
+        "auto": false,
+        "widths": {
+          "clk": 1,
+          "rst": 1,
+          "wr": 1,
+          "rd": 1,
+          "din": 4,
+          "head": 4,
+          "empty": 1,
+          "full": 1,
+          "dout": 4,
+          "noPoint": 1,
+          "count": 3,
+          "minimum": 3,
+          "maximum": 3,
+          "holdLoad": 1,
+          "available": 1,
+          "valid": 1,
+          "enabled": 1,
+          "push": 1,
+          "pop": 1,
+          "adjust": 1,
+          "writeAddr": 2,
+          "readAddr": 2,
+          "increment": 1,
+          "preset": 2,
+          "readEnable": 1,
+          "emptyWord": 4
+        }
+      }
+    }
+  }
+}

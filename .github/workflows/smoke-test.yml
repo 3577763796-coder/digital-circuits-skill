@@ -61,6 +61,9 @@ jobs:
       - name: Verify declarative build, electrical diagnostics and startup firmware
         if: matrix.java != '8'
         run: python tests/priority.py --jar Digital.jar
+      - name: Verify functional partitions, reference replay and shared bus drivers
+        if: matrix.java != '8'
+        run: python tests/advanced.py --jar Digital.jar ${{ matrix.mcp && '--fifo' || '' }}
       - name: Verify assembly, starter protection, archive contracts and document OCR
         if: matrix.mcp
         shell: bash

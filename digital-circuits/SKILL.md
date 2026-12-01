@@ -2,7 +2,7 @@
 name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 metadata:
-  version: "0.5.1"
+  version: "0.6.0"
 ---
 
 # Digital circuits
@@ -16,6 +16,8 @@ metadata:
 
 ## Generate or edit
 
+For an integrated design with functional blocks, use the optional sheet `partition` in `build`. Follow the specification's boundaries first. Qualify repeated component IDs by block, and keep bidirectional or multiply driven buses within one sheet. Test each extracted interface independently and compare the same external stimuli on the flat and hierarchical versions. See [functional partitions, reference models and buses](references/advanced.md) or [中文说明](references/advanced.zh-CN.md).
+
 - Reuse suitable starter subcircuits. For multi-file delivery, use `package` to collect the main `.dig`, the subcircuits Digital actually resolves, and configured HDL and auto-reload ROM files. Keep their relative paths. Enforce ordinary wiring in each reachable circuit when the task requires it.
 - When extending a protected starter, keep a pristine copy and run `template-check` against each protected sheet. Give explicit exceptions for editable attributes. Use `check-submission` when delivery requires an exact ZIP filename and file list.
 - If the starter's boot configuration matters, use `template-check --protect-startup settings`. Select `firmware` when the original external images must also match. For a bootable delivery, pass a known startup scenario to `package --startup-test` to exercise the extracted ZIP with its own firmware.
@@ -26,6 +28,8 @@ metadata:
 - When changing a wired project, select the affected nets with `route --net` or `--replace-net` and use unique Digital labels to identify repeated instances in the plan. Save an inspection baseline before changing a child interface and run `verify --baseline` to locate affected instances. See [editing a project](references/edits.md) or [已有工程编辑](references/edits.zh-CN.md).
 
 ## Verify the deliverable
+
+Use `verify --reference` to compare transaction results with an independent FIFO queue or a software model's ordered commit/write records. Preserve the generated replay for the first divergence. For shared buses check the bit pattern and the driver enables at the required samples, including when the drivers present equal data.
 
 1. Run `verify --preflight` on the finished circuit with JDK 11 or later. Compare planned pin groups to native nets and check the model even when no test cases are available. Export SVG when placement or readability needs checking.
 2. Run the supplied tests. Pass literal TXT, TSV or CSV vectors to `verify --tests` with their original signal names, row order and high-impedance values. When the task has no tests, derive expected results independently from the requirements. Choose edge cases that fit the circuit, such as branch outcomes, reset, enable, timing or wraparound.

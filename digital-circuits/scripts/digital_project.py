@@ -400,16 +400,39 @@ def check_nets(args, main, reachable, plan=None):
         print(f'{file}: {len(terminals)} planned pins on {len(expected_to_actual)} verified nets.')
 
 
+def pad_svg_labels(path):
+    """Leave one routing grid around native bounds for browser font overhang."""
+    from xml.dom import minidom
+    doc = minidom.parse(str(path))
+    root = doc.documentElement
+    if not root.hasAttribute('viewBox'):
+        return
+    x, y, width, height = map(float, root.getAttribute('viewBox').split())
+    if width <= 0 or height <= 0:
+        return
+    margin = 20
+    for key, span in [('width', width), ('height', height)]:
+        size = re.fullmatch(r'([0-9.]+)(mm|px|pt|in|cm)?', root.getAttribute(key))
+        if size:
+            scaled = float(size[1]) * (span + margin * 2) / span
+            root.setAttribute(key, f'{scaled:g}{size[2] or ""}')
+    root.setAttribute('viewBox', f'{x-margin:g} {y-margin:g} {width+2*margin:g} {height+2*margin:g}')
+    path.write_bytes(doc.toxml(encoding='utf-8'))
+
+
 def verify(args):
     from project_files import require_assets, snapshot_assets
     from test_tables import TABLE_SUFFIXES, run_table
 
     main = existing_file(args.circuit)
     tree = load_circuit(main)
-    if args.trace_out and not (args.peripherals or args.assembly):
-        raise ValueError('--trace-out requires --peripherals or --assembly with trace signal names.')
-    if args.peripherals and args.assembly:
-        raise ValueError('Use --peripherals or --assembly for one scenario suite per invocation.')
+    scenario_count = sum(bool(s) for s in (args.peripherals, args.assembly, args.reference))
+    if args.trace_out and not scenario_count:
+        raise ValueError('--trace-out requires a scenario with trace signal names.')
+    if scenario_count > 1:
+        raise ValueError('Use one scenario suite per invocation: --peripherals, --assembly or --reference.')
+    if args.replay_out and not args.reference:
+        raise ValueError('--replay-out requires --reference.')
     if args.strict and not args.plan:
         raise ValueError('--strict requires a wiring --plan.')
     current = None
@@ -446,7 +469,7 @@ def verify(args):
     if external and external.suffix.lower() in TABLE_SUFFIXES:
         run_table(java, main, external, args.timeout)
         count = 1
-    elif not args.assembly or external:
+    elif not (args.assembly or args.reference) or external:
         tests = [*java, 'test', str(main), '-verbose']
         if external:
             tests.extend(['-tests', str(external)])
@@ -463,6 +486,11 @@ def verify(args):
         run_cycles(java, main, document(existing_file(args.cycles)), args.timeout)
     if args.peripherals:
         run_peripherals(args, main)
+    if args.reference:
+        from reference_model import compile_reference, save_replay
+        suite = compile_reference(existing_file(args.reference))
+        replay = save_replay(main, suite, absolute_path(args.replay_out) if args.replay_out else None)
+        run_peripherals(args, main, spec=replay)
     if args.assembly:
         from assemble import assemble_cases
 
@@ -478,12 +506,13 @@ def verify(args):
         if svg.suffix.lower() != '.svg':
             raise ValueError('The drawing output must have a .svg extension.')
         command(args, [*java, 'svg', str(main), '-svg', str(svg)], main.parent)
+        pad_svg_labels(svg)
         print(f'Schematic saved to {svg}')
     if count:
         print(f'Digital validation passed ({count} test cases reported).')
     elif args.cycles:
         print('Digital validation passed (cycle assertions, zero regular test cases).')
-    elif args.peripherals or args.assembly:
+    elif scenario_count:
         print('Digital validation passed (peripheral scenarios, zero regular test cases).')
     else:
         print('Structural checks passed. No functional test cases ran.')
@@ -653,6 +682,8 @@ def parser():
             sub.add_argument('--strict', action='store_true', help='Require the plan to cover every reachable sheet and pin')
             sub.add_argument('--cycles', help='JSON sequence of clock cycles and expected signal values')
             sub.add_argument('--peripherals', help='JSON keyboard, RAM and screen scenarios (JDK 11+)')
+            sub.add_argument('--reference', help='FIFO model or independent ordered transaction records (JDK 11+)')
+            sub.add_argument('--replay-out', help='New JSON file with concrete stimuli and independent assertions')
             sub.add_argument('--assembly', help='Assemble each program in a JSON suite and run its Digital scenario')
             sub.add_argument('--customasm', default='customasm', help='customasm executable path or command name')
             sub.add_argument('--trace-out', help='Capture the latest clock phases for the scenario trace signals')

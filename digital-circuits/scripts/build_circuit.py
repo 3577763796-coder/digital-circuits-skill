@@ -38,10 +38,12 @@ def attribute(entries, key, value):
         raise ValueError(f'Unsupported Digital attribute {key!r}: {value!r}.')
 
 
-def circuit_tree(parts):
+def circuit_tree(parts, symbol_width=None):
     root = ET.Element('circuit')
     ET.SubElement(root, 'version').text = '2'
-    ET.SubElement(root, 'attributes')
+    settings = ET.SubElement(root, 'attributes')
+    if symbol_width is not None:
+        attribute(settings, 'Width', symbol_width)
     elements = ET.SubElement(root, 'visualElements')
     positions = []
     for index, (name, part) in enumerate(parts.items()):
@@ -66,8 +68,10 @@ def design(data):
     for name, sheet in sheets.items():
         required = {'components', 'nets'}
         if (not isinstance(sheet, dict) or not required <= sheet.keys()
-                or sheet.keys() - required - {'open', 'allowed_types'}):
+                or sheet.keys() - required - {'open', 'allowed_types', 'partition', 'symbol_width'}):
             raise ValueError(f'{name}: expected components and nets, with optional open and allowed_types.')
+        if 'symbol_width' in sheet and (type(sheet['symbol_width']) is not int or sheet['symbol_width'] < 1):
+            raise ValueError(f'{name}: symbol_width must be a positive number of grid units.')
         parts = sheet['components']
         if not isinstance(parts, dict) or not parts or any(not ID.fullmatch(i) for i in parts):
             raise ValueError(f'{name}: use nonempty components with identifier-like instance names.')
@@ -181,17 +185,41 @@ def escape(record, pin):
     return min(distances, key=lambda side: (distances[side], side != preferred))
 
 
+def write_layouts(stage, sheets):
+    circuits = {name: circuit_tree(sheet['components'], sheet.get('symbol_width')) for name, sheet in sheets.items()}
+    for name, (tree, _, _) in circuits.items():
+        tree.write(stage/name, encoding='utf-8', xml_declaration=True)
+    return circuits
+
+
 def build_project(data, output, inspect, check_nets, preflight):
     main, sheets = design(data)
     if output.exists() or not output.parent.is_dir():
         raise ValueError('Use a new output directory under an existing parent directory.')
     with TemporaryDirectory(prefix='digital-build-', dir=output.parent) as directory:
         stage = Path(directory).resolve()
-        circuits = {name: circuit_tree(sheet['components']) for name, sheet in sheets.items()}
-        for name, (tree, _, _) in circuits.items():
-            tree.write(stage/name, encoding='utf-8', xml_declaration=True)
+        circuits = write_layouts(stage, sheets)
+        if any('partition' in sheet for sheet in sheets.values()):
+            from partition import split
+            expanded = {}
+            existing = {name.casefold() for name in sheets}
+            for name, sheet in sheets.items():
+                if 'partition' in sheet:
+                    native = inspect(stage/name, stage)['elements']
+                    terminals(sheet, list(sheet['components']), native, name)
+                    expanded.update(split(name, sheet, native, existing))
+                else:
+                    expanded[name] = sheet
+            main, sheets = design({'main': main, 'sheets': expanded})
+            circuits = write_layouts(stage, sheets)
+        # Child port placement determines the parent's native pin order.
         plan = {}
-        for name, (tree, positions, wires) in circuits.items():
+        while len(plan) < len(sheets):
+            name = next((n for n, s in sheets.items() if n not in plan and
+                         all(p['type'] not in sheets or p['type'] in plan for p in s['components'].values())), None)
+            if name is None:
+                raise ValueError('Recursive sheet dependency in the build spec.')
+            tree, positions, wires = circuits[name]
             sheet = sheets[name]
             names = list(sheet['components'])
             prototype = inspect(stage/name, stage)['elements']

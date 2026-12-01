@@ -153,12 +153,13 @@ def build_server(root, jar, java, nashorn, timeout, customasm=None):
                local_project: bool = False, strict: bool = False,
                cycles: str | None = None, baseline: str | None = None,
                peripherals: str | None = None, preflight: bool = False,
-               trace_out: str | None = None, assembly: str | None = None) -> dict[str, str]:
+               trace_out: str | None = None, assembly: str | None = None,
+               reference: str | None = None, replay_out: str | None = None) -> dict[str, str]:
         """Run tests, processor or peripheral scenarios, and optional project structure checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
                            ('--baseline', baseline), ('--peripherals', peripherals), ('--trace-out', trace_out),
-                           ('--assembly', assembly)]:
+                           ('--assembly', assembly), ('--reference', reference), ('--replay-out', replay_out)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
         if assembly is not None:

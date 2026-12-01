@@ -114,7 +114,7 @@ def assemble_cases(root, request, stage, assembler, timeout):
         raise ValueError('Provide at least one assembly case.')
     generated = []
     for index, case in enumerate(cases, 1):
-        if not isinstance(case, dict) or set(case) - {'name', 'steps', 'sources', 'expected_hex', 'events'}:
+        if not isinstance(case, dict) or set(case) - {'name', 'steps', 'sources', 'expected_hex', 'events', 'drivers'}:
             raise ValueError(f'Assembly case {index}: expected name, sources, steps and optional expected_hex or events.')
         sources = project_files(root, case.get('sources'))
         ref = project_files(root, [case['expected_hex']])[0] if 'expected_hex' in case else None
