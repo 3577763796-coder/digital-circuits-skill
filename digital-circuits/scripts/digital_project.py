@@ -248,7 +248,8 @@ def build(args):
     def validate(main, plan):
         snapshot = inspect_native(args, main, project=True)
         reachable = local_project(main, snapshot, no_tunnels=True)
-        check_nets(argparse.Namespace(**vars(args), strict=True), main, reachable, plan=plan)
+        check_nets(argparse.Namespace(**vars(args), strict=True), main, reachable, plan=plan,
+                   main_elements=snapshot['elements'])
 
     output = absolute_path(args.out)
     main = build_project(document(existing_file(args.spec)), output,
@@ -346,7 +347,7 @@ def pin_key(index, pin):
     return index, pin['name'], tuple(pin['pos'])
 
 
-def check_nets(args, main, reachable, plan=None):
+def check_nets(args, main, reachable, plan=None, main_elements=None):
     if plan is None:
         plan = read_plan(args.plan, allow_empty=args.strict)
     if args.strict:
@@ -362,7 +363,8 @@ def check_nets(args, main, reachable, plan=None):
                              f'Use {main.name!r} to verify the edited main sheet.')
     for file, terminals in plan.items():
         circuit = existing_file(scoped_path(main.parent, file))
-        records = inspect_native(args, circuit, root=main.parent)['elements']
+        records = (main_elements if circuit == main and main_elements is not None
+                   else inspect_native(args, circuit, root=main.parent)['elements'])
         expected_to_actual = {}
         actual_to_expected = {}
         covered = set()
@@ -461,7 +463,7 @@ def verify(args):
                 current = {'dependencies': {}, 'assets': assets, 'unresolved_assets': unresolved}
         reachable = local_project(main, current, args.no_tunnels)
     if args.plan:
-        check_nets(args, main, reachable)
+        check_nets(args, main, reachable, main_elements=current.get('elements') if current else None)
     if args.preflight:
         model_tool(args, 'preflight', main)
     java = [java_bin(args), '-Djava.awt.headless=true', '-cp', str(existing_file(args.jar)), 'CLI']

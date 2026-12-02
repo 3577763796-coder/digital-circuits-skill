@@ -96,9 +96,11 @@ while (iterator.hasNext()) {
             direction: String(pin.getDirection()), net: net === null ? null : Number(netIds.get(net))});
     }
     var bounds = element.getMinMax(false);
+    var visible = element.getMinMax(true);
     elements.push({kind: String(element.getElementName()), label: String(element.getElementAttributes().getLabel()),
         rotate: Number(element.getRotate()), pos: point(element.getPos()),
-        min: point(bounds.getMin()), max: point(bounds.getMax()), pins: pins});
+        min: point(bounds.getMin()), max: point(bounds.getMax()), pins: pins,
+        visual_bounds: [point(visible.getMin()), point(visible.getMax())]});
 }
 
 var wireNets = new IdentityHashMap();

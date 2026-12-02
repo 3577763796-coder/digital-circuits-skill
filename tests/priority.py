@@ -56,6 +56,56 @@ def diagnostics(root, run):
         run('preflight', output.name, error=message)
 
 
+def placement(root, run):
+    # The output is declared before the feedback loop. Anchor CLK at the default
+    # position of an automatic input.
+    parts = {'Y': {'type': 'Out'}, 'inv': {'type': 'Not'},
+             'reg': {'type': 'Register', 'attributes': {'Bits': 1}},
+             'EN': {'type': 'In'}, 'CLK': {'type': 'In', 'at': [140, 120]}}
+    nets = {'clock': ['CLK.out', 'reg.C'], 'enable': ['EN.out', 'reg.en'],
+            'data': ['inv.out', 'reg.D'], 'q': ['reg.Q', 'inv.in', 'Y.in']}
+    spec = {'main': 'main.dig', 'sheets': {'main.dig': {'components': parts, 'nets': nets}}}
+    write(root/'placement.json', spec)
+    run('build', 'placement.json', '--out', 'placed')
+    tree = ET.parse(root/'placed/main.dig')
+    coords = {e.findtext("elementAttributes/entry[string='Label']/string[2]"):
+              tuple(int(e.find('pos').get(axis)) for axis in ('x', 'y'))
+              for e in tree.findall('visualElements/visualElement')}
+    assert coords['CLK'] == (140, 120) and coords['EN'] != coords['CLK']
+    assert coords['Y'][0] > coords['reg'][0]
+    (root/'toggle.txt').write_text('CLK EN Y\n0 1 0\n1 1 1\n0 0 1\n1 0 1\n0 1 1\n1 1 0\n')
+    run('verify', 'placed/main.dig', '--tests', 'toggle.txt')
+
+    # Facing pins two cells apart share a stub. With a rotated driver and sink,
+    # the same case must produce one vertical wire and preserve both logic levels.
+    rotation = {'rotation': {'rotation': 1}}
+    parts = {'A': {'type': 'In', 'at': [100, 140], 'attributes': rotation},
+             'Y': {'type': 'Out', 'at': [100, 100], 'attributes': rotation}}
+    sheet = {'components': parts, 'nets': {'data': ['A.out', 'Y.in']}}
+    write(root/'compact.json', {'main': 'main.dig', 'sheets': {'main.dig': sheet}})
+    run('build', 'compact.json', '--out', 'compact')
+    wire, = ET.parse(root/'compact/main.dig').findall('wires/wire')
+    assert {(int(p.get('x')), int(p.get('y'))) for p in wire} == {(100, 140), (100, 100)}
+    (root/'direct.txt').write_text('A Y\n0 0\n1 1\n')
+    run('verify', 'compact/main.dig', '--tests', 'direct.txt')
+    parts.update(B={'type': 'In', 'at': [-200, 100]}, Z={'type': 'Out', 'at': [400, 140]})
+    sheet['nets'] = {'a': ['A.out', 'Z.in'], 'b': ['B.out', 'Y.in']}
+    write(root/'conflict.json', {'main': 'main.dig', 'sheets': {'main.dig': sheet}})
+    run('build', 'conflict.json', '--out', 'conflict', error='pin exit is blocked')
+    assert not (root/'conflict').exists()
+
+    # A vertical through-wire would pass directly through the Result label.
+    parts = {'A': {'type': 'In', 'at': [400, 400], 'attributes': rotation},
+             'Z': {'type': 'Out', 'at': [400, 40], 'attributes': rotation},
+             'B': {'type': 'In', 'at': [120, 220]}, 'Result': {'type': 'Out', 'at': [340, 220]}}
+    sheet = {'components': parts, 'nets': {'vertical': ['A.out', 'Z.in'], 'result': ['B.out', 'Result.in']}}
+    write(root/'labels.json', {'main': 'main.dig', 'sheets': {'main.dig': sheet}})
+    run('build', 'labels.json', '--out', 'labels')
+    for wire in ET.parse(root/'labels/main.dig').findall('wires/wire'):
+        xs, ys = zip(*[(int(p.get('x')), int(p.get('y'))) for p in wire])
+        assert max(xs) < 385 or min(xs) > 430 or max(ys) < 213 or min(ys) > 227
+
+
 def startup(root, run):
     project = root/'startup'
     project.mkdir()
@@ -162,6 +212,7 @@ if __name__ == '__main__':
         jar = args.jar.resolve()
         invoke = runner(root, jar, args.java)
         run_build(root, invoke)
+        placement(root, invoke)
         diagnostics(root, invoke)
         startup(root, invoke)
         stock_library(root, jar, args.java)

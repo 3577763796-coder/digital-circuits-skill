@@ -138,7 +138,20 @@ def terminals(sheet, names, elements, file):
     return groups, opens
 
 
-def layout(parts, elements, groups):
+def feedback_edge(parents, pending, layers, names):
+    # When no node is ready, following unresolved parents must revisit a node.
+    node = min(pending, key=names.__getitem__)
+    path = {}
+    while node not in path:
+        path[node] = len(path)
+        node = min(parents[node] - layers.keys(), key=names.__getitem__)
+    cycle = list(path)[path[node]:]
+    cut = min(range(len(cycle)), key=lambda i: names[cycle[i]])
+    return cycle[cut], cycle[(cut + 1) % len(cycle)]
+
+
+def layout(components, elements, groups):
+    names, parts = list(components), list(components.values())
     parents = defaultdict(set)
     for group in groups:
         drivers = {spec['element'] for spec, _, pin in group if pin['direction'] == 'output'}
@@ -148,7 +161,11 @@ def layout(parts, elements, groups):
     layers = {}
     pending = list(range(len(parts)))
     while pending:
-        index = next((i for i in pending if parents[i] <= layers.keys()), pending[0])
+        index = next((i for i in pending if parents[i] <= layers.keys()), None)
+        if index is None:
+            node, feedback = feedback_edge(parents, pending, layers, names)
+            parents[node].remove(feedback)
+            continue
         layers[index] = 1 + max((layers[p] for p in parents[index] if p in layers), default=-1)
         pending.remove(index)
 
@@ -156,6 +173,13 @@ def layout(parts, elements, groups):
     for index in range(len(parts)):
         members[layers[index]].append(index)
     result = [None] * len(parts)
+    fixed = []
+    for part, element in zip(parts, elements):
+        if 'at' in part:
+            dx, dy = (a - p for a, p in zip(part['at'], element['pos']))
+            fixed.append((element['min'][0] + dx, element['min'][1] + dy,
+                          element['max'][0] + dx, element['max'][1] + dy))
+    fixed.sort(key=lambda box: box[1])
     x = 100
     for column in sorted(members):
         items = members[column]
@@ -166,7 +190,18 @@ def layout(parts, elements, groups):
         for i in items:
             element = elements[i]
             center = grid(y + element['pos'][1] - element['min'][1])
-            result[i] = parts[i].get('at', [anchor, center])
+            if 'at' in parts[i]:
+                result[i] = parts[i]['at']
+            else:
+                # Keep two cells for pin escapes between the fixed and automatic symbols.
+                px, py = element['pos']
+                xmin, ymin = element['min']
+                xmax, ymax = element['max']
+                for x1, top, x2, bottom in fixed:
+                    if (anchor + xmax - px + GRID * 2 >= x1 and anchor + xmin - px - GRID * 2 <= x2
+                            and center + ymax - py + GRID * 2 >= top and center + ymin - py - GRID * 2 <= bottom):
+                        center = grid(bottom + GRID * 2 + 1 + py - ymin)
+                result[i] = [anchor, center]
             y = center + element['max'][1] - element['pos'][1] + 80
         x = anchor + max(right, 0) + 160
     return result
@@ -222,13 +257,17 @@ def build_project(data, output, inspect, check_nets, preflight):
             tree, positions, wires = circuits[name]
             sheet = sheets[name]
             names = list(sheet['components'])
-            prototype = inspect(stage/name, stage)['elements']
-            groups, _ = terminals(sheet, names, prototype, name)
-            for position, (x, y) in zip(positions, layout(list(sheet['components'].values()), prototype, groups)):
-                position.attrib.update(x=str(x), y=str(y))
-            tree.write(stage/name, encoding='utf-8', xml_declaration=True)
             final = inspect(stage/name, stage)['elements']
             groups, opens = terminals(sheet, names, final, name)
+            placement = layout(sheet['components'], final, groups)
+            for record, position, (x, y) in zip(final, positions, placement):
+                # Translation preserves native geometry, including rotated and child pins.
+                dx, dy = x - record['pos'][0], y - record['pos'][1]
+                for point in (record['pos'], record['min'], record['max'], *record.get('visual_bounds', ()),
+                              *(p['pos'] for p in record['pins'])):
+                    point[0] += dx
+                    point[1] += dy
+                position.attrib.update(x=str(x), y=str(y))
             connected = [item for group in groups for item in group]
             for spec, record, pin in connected:
                 spec.setdefault('exit', escape(record, pin))

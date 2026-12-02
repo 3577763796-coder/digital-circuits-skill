@@ -111,10 +111,12 @@ public final class InspectPins {
                         .put("direction", pin.getDirection().toString()).put("net", id));
             }
             GraphicMinMax bounds = element.getMinMax(false);
+            GraphicMinMax visible = element.getMinMax(true);
             elements.put(new JSONObject().put("kind", element.getElementName())
                     .put("label", element.getElementAttributes().getLabel()).put("rotate", element.getRotate())
                     .put("pos", point(element.getPos())).put("min", point(bounds.getMin()))
-                    .put("max", point(bounds.getMax())).put("pins", pins));
+                    .put("max", point(bounds.getMax())).put("pins", pins)
+                    .put("visual_bounds", new JSONArray().put(point(visible.getMin())).put(point(visible.getMax()))));
         }
 
         Map<Wire, Integer> wireNets = new IdentityHashMap<>();

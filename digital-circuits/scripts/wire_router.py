@@ -90,12 +90,22 @@ class Router:
         self.locked_ends = set()
         self.pins = {self.cell(pin['pos']) for item in records for pin in item['pins']}
         self.blocks = set()
+        self.label_area = set()
         for record in records:
             x1, y1 = record['min']
             x2, y2 = record['max']
             for x in range(-(-x1 // grid), x2 // grid + 1):
                 for y in range(-(-y1 // grid), y2 // grid + 1):
                     self.blocks.add((x, y))
+            visible = record.get('visual_bounds')
+            if visible and visible != [record['min'], record['max']]:
+                (left, top), (right, bottom) = visible
+                # The native SVG junction dot and its outline extend six units.
+                # Prefer clearance but allow a route through a crowded label area.
+                margin = 6
+                for x in range(-(-(left - margin) // grid), (right + margin) // grid + 1):
+                    for y in range(-(-(top - margin) // grid), (bottom + margin) // grid + 1):
+                        self.label_area.add((x, y))
         for net, a, b in locked:
             self.lock_wire(net, a, b)
         for plan, record, pin, reference in terminals:
@@ -150,8 +160,8 @@ class Router:
         escape = offset(origin, SIDES[side])
         net = plan['net']
         occupants = self.occupied.get(escape, {})
-        own_anchor = escape in self.anchors.get(net, ()) and set(occupants) == {net}
-        if escape in self.blocks or escape in self.pins or (occupants and not own_anchor):
+        # Pin stubs on the same net may meet in a single grid cell.
+        if escape in self.blocks or escape in self.pins or (occupants and set(occupants) != {net}):
             raise ValueError(f'{reference}: the pin exit is blocked at {self.point(escape)}.')
         self.add_edge(net, origin, escape)
         self.groups[net].append((origin, escape, pin['direction'] == 'output'))
@@ -217,6 +227,8 @@ class Router:
                     continue
                 candidate = following, direction
                 new_cost = cost + 1 + penalty + 5 * (direction != heading)
+                if following in self.label_area:
+                    new_cost += 20
                 if self.guides.channels:
                     new_cost += self.guides.cost(net, point, direction)
                 if new_cost < best.get(candidate, float('inf')):
