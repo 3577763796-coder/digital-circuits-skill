@@ -3,6 +3,7 @@
 from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 import re
@@ -150,6 +151,38 @@ def feedback_edge(parents, pending, layers, names):
     return cycle[cut], cycle[(cut + 1) % len(cycle)]
 
 
+def align_columns(members, layers, parts, elements, groups, result, place_column):
+    neighbors = defaultdict(list)
+    for group in groups:
+        if len(group) != 2:
+            continue
+        first, second = sorted(group, key=lambda item: item[2]['direction'] != 'output')
+        source, target = first[0]['element'], second[0]['element']
+        if (first[2]['direction'] != 'output' or second[2]['direction'] != 'input'
+                or layers[source] >= layers[target]):
+            continue
+        source_offset = first[2]['pos'][1] - elements[source]['pos'][1]
+        target_offset = second[2]['pos'][1] - elements[target]['pos'][1]
+        neighbors[source].append((target, target_offset - source_offset))
+        neighbors[target].append((source, source_offset - target_offset))
+
+    columns = sorted(members)
+    for sweep in (columns, reversed(columns)):
+        for column in sweep:
+            items = members[column]
+            movable = [index for index, item in enumerate(items) if item in neighbors
+                       and 'at' not in parts[item] and parts[item]['type'] not in {'In', 'Out', 'Clock'}]
+            if len(movable) < 2:
+                continue
+            current = [items[index] for index in movable]
+            ordered = sorted(current, key=lambda item: median(result[peer][1] + delta
+                                                               for peer, delta in neighbors[item]))
+            if ordered != current:
+                for index, item in zip(movable, ordered):
+                    items[index] = item
+                place_column(column)
+
+
 def layout(components, elements, groups):
     names, parts = list(components), list(components.values())
     parents = defaultdict(set)
@@ -180,14 +213,12 @@ def layout(components, elements, groups):
             fixed.append((element['min'][0] + dx, element['min'][1] + dy,
                           element['max'][0] + dx, element['max'][1] + dy))
     fixed.sort(key=lambda box: box[1])
-    x = 100
-    for column in sorted(members):
-        items = members[column]
-        left = max(elements[i]['pos'][0] - elements[i]['min'][0] for i in items)
-        right = max(elements[i]['max'][0] - elements[i]['pos'][0] for i in items)
-        anchor = grid(x + max(left, 0))
+    anchors = {}
+
+    def place_column(column):
+        anchor = anchors[column]
         y = 100
-        for i in items:
+        for i in members[column]:
             element = elements[i]
             center = grid(y + element['pos'][1] - element['min'][1])
             if 'at' in parts[i]:
@@ -203,7 +234,17 @@ def layout(components, elements, groups):
                         center = grid(bottom + GRID * 2 + 1 + py - ymin)
                 result[i] = [anchor, center]
             y = center + element['max'][1] - element['pos'][1] + 80
+
+    x = 100
+    for column, items in sorted(members.items()):
+        left = max(elements[i]['pos'][0] - elements[i]['min'][0] for i in items)
+        right = max(elements[i]['max'][0] - elements[i]['pos'][0] for i in items)
+        anchor = anchors[column] = grid(x + max(left, 0))
+        place_column(column)
         x = anchor + max(right, 0) + 160
+    # Use point-to-point signal flow to align components. Shared controls and
+    # feedback should not pull otherwise independent data paths out of order.
+    align_columns(members, layers, parts, elements, groups, result, place_column)
     return result
 
 

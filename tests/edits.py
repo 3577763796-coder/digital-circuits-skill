@@ -65,7 +65,15 @@ def smoke(root, jar, java):
     tapped = [*net('link', ('first', 'q'), ('second', 'a')), *net('link', ('MON', 'in'))]
     write(root/'tap.json', {'placed.dig': tapped})
     assert '1 edited nets and 3 unchanged nets' in run(
-        'route', 'placed.dig', '--plan', 'tap.json', '--net', 'link', '--out', 'tapped.dig', *engine)
+        'route', 'placed.dig', '--plan', 'tap.json', '--net', 'link', '--out', 'tapped.dig',
+        '--report', 'report.json', *engine)
+    write(root/'tap-reverse.json', {'placed.dig': tapped[::-1]})
+    run('route', 'placed.dig', '--plan', 'tap-reverse.json', '--net', 'link', '--out', 'tapped-reverse.dig',
+        '--report', 'report-reverse.json', *engine)
+    assert wires('tapped.dig') == wires('tapped-reverse.dig')
+    assert (root/'report.json').read_bytes() == (root/'report-reverse.json').read_bytes()
+    report = json.loads((root/'report.json').read_text())['nets']['link']
+    assert report['path'][0] == '2:first.q', report
     assert (root/'placed.dig').read_bytes() == before
     assert ((80, 340), (860, 340)) in wires('tapped.dig')
     assert not (unrelated - wires('tapped.dig'))

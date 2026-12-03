@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from itertools import product
 from shutil import copy2
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -104,6 +105,30 @@ def placement(root, run):
     for wire in ET.parse(root/'labels/main.dig').findall('wires/wire'):
         xs, ys = zip(*[(int(p.get('x')), int(p.get('y'))) for p in wire])
         assert max(xs) < 385 or min(xs) > 430 or max(ys) < 213 or min(ys) > 227
+
+
+def parallel_paths(root, run):
+    lanes = range(8)
+    inputs = {f'A{i}': {'type': 'In'} for i in lanes}
+    outputs = {f'Y{i}': {'type': 'Out'} for i in lanes}
+    gates = {f'U{i ^ 3}': {'type': 'Not'} for i in lanes}
+    parts = {**inputs, **gates, **outputs}
+    nets = {}
+    for i in lanes:
+        nets[f'a{i}'] = [f'A{i}.out', f'U{i}.in']
+        nets[f'y{i}'] = [f'U{i}.out', f'Y{i}.in']
+    sheet = {'components': parts, 'nets': nets}
+    write(root/'parallel.json', {'main': 'main.dig', 'sheets': {'main.dig': sheet}})
+    run('build', 'parallel.json', '--out', 'parallel')
+    tree = ET.parse(root/'parallel/main.dig')
+    wires = tree.findall('./wires/wire')
+    assert len(wires) == 16
+    assert all(a.get('y') == b.get('y') for a, b in wires)
+    # An independent truth table detects cross-wired lanes even with straight wires.
+    rows = [' '.join([*inputs, *outputs])]
+    rows.extend(' '.join(map(str, (*bits, *(1-bit for bit in bits)))) for bits in product((0, 1), repeat=8))
+    (root/'parallel.txt').write_text('\n'.join(rows)+'\n', encoding='ascii')
+    assert '256 test rows passed' in run('verify', 'parallel/main.dig', '--tests', 'parallel.txt')
 
 
 def startup(root, run):
@@ -213,6 +238,7 @@ if __name__ == '__main__':
         invoke = runner(root, jar, args.java)
         run_build(root, invoke)
         placement(root, invoke)
+        parallel_paths(root, invoke)
         diagnostics(root, invoke)
         startup(root, invoke)
         stock_library(root, jar, args.java)

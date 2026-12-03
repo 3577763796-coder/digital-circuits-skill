@@ -1,6 +1,7 @@
 """Orthogonal wiring for placed Digital circuits."""
 
 from collections import defaultdict, deque
+from functools import cache
 from heapq import heappop, heappush
 from itertools import count
 
@@ -198,6 +199,7 @@ class Router:
         if not goals:
             raise Unroutable(net, self.point(start))
 
+        @cache
         def estimated_cost(point):
             return min(distance(point, goal) for goal in goals)
 
@@ -256,16 +258,21 @@ class Router:
                 source = next((port for port in terminals if port[2]), terminals[0])
                 destinations = [port for port in terminals if port != source]
                 tree = set(source[:2])
-            while destinations:
-                nearest = min(destinations, key=lambda port: min(distance(port[1], point) for point in tree))
-                destinations.remove(nearest)
+            # Keep the original terminal order for ties and only compare to new tree points.
+            remaining = {port: min(distance(port[1], point) for point in tree) for port in destinations}
+            while remaining:
+                nearest = min(remaining, key=remaining.__getitem__)
+                del remaining[nearest]
                 origin, escape, _ = nearest
                 direction = escape[0] - origin[0], escape[1] - origin[1]
-                path = self.find_path(net, escape, direction, tree, {p[1] for p in destinations})
+                path = self.find_path(net, escape, direction, tree, {p[1] for p in remaining})
                 for start, end in zip(path, path[1:]):
                     self.add_edge(net, start, end)
-                tree.update(path)
-                tree.add(origin)
+                added = set(path) - tree
+                added.add(origin)
+                tree.update(added)
+                for port, closest in remaining.items():
+                    remaining[port] = min(closest, min(distance(port[1], point) for point in added))
 
     def segments(self):
         result = []
@@ -293,12 +300,14 @@ class Router:
     def report(self, terminals):
         details = defaultdict(list)
         for port, _, pin, reference in terminals:
-            details[port['net']].append((self.cell(pin['pos']), reference, self.guides.zones.get(port['element'])))
+            details[port['net']].append((self.cell(pin['pos']), reference, self.guides.zones.get(port['element']),
+                                         pin['direction'] == 'output'))
         nets = {}
         for net, graph in self.graphs.items():
             if net not in details:
                 continue
-            origin = next((p for p, _, output in self.groups[net] if output), details[net][0][0])
+            # Incremental routes reserve only new terminals; the driver may be on locked wiring.
+            origin, source, _, _ = min(details[net], key=lambda item: (not item[3], item[1]))
             # Grid edges have equal length. Measure the actual shortest routed path to each pin.
             steps = {origin: 0}
             queue = deque([origin])
@@ -308,15 +317,14 @@ class Router:
                     if neighbor not in steps:
                         steps[neighbor] = steps[point] + 1
                         queue.append(neighbor)
-            zones = sorted({zone for _, _, zone in details[net] if zone})
-            endpoints = {p: ref for p, ref, _ in details[net]}
+            zones = sorted({zone for _, _, zone, _ in details[net] if zone})
             excess, worst = max(((steps[p] - distance(p, origin)) * self.grid, ref)
-                                for p, ref, _ in details[net] if p != origin)
+                                for p, ref, _, _ in details[net] if p != origin)
             nets[net] = {'length': sum(map(len, graph.values())) * self.grid // 2,
                          'bends': sum(len(peers) == 2 and is_corner(p, peers) for p, peers in graph.items()),
                          'crossings': sum(len(self.occupied[p]) > 1 for p in graph),
                          'zones': zones, 'zone_count': len(zones), 'max_detour': excess,
-                         'path': [endpoints[origin], worst]}
+                         'path': [source, worst]}
         rankings = {key: sorted((net for net in nets if nets[net][key] > threshold),
                                 key=lambda net: (-nets[net][key], net))
                     for key, threshold in [('zone_count', 1), ('max_detour', 0), ('crossings', 0)]}

@@ -19,7 +19,7 @@ Place data-producing and consuming blocks in signal-flow order. Leave a free gri
 
 Use the element indices and net names of the current sheet. A horizontal channel uses a fixed Y and an X interval. A vertical channel uses a fixed X and a Y interval. Coordinates align to the routing grid. The router favors the owner along the channel, discourages other parallel wires there, and permits perpendicular crossings. Pins and obstacles still determine feasibility.
 
-Read the rankings for endpoint zone count, crossings, and excess path length. `max_detour` measures the longest extra distance over a direct Manhattan path from the chosen driving pin to a destination, in drawing units. `path` identifies that pair. A long straight bus has zero detour. A high zone count can be appropriate for a clock. Use the rankings to choose a path to inspect, then move related components or adjust the channel and compare reports. The agent chooses component positions.
+Read the rankings for endpoint zone count, crossings, and excess path length. `max_detour` measures the longest extra distance over a direct Manhattan path from the chosen driving pin to a destination, in drawing units. `path` identifies that pair. When extending an existing net, the report includes its existing driver. If several pins can drive the net, the report uses the first output by sorted pin reference. A long straight bus has zero detour. A high zone count can be appropriate for a clock. Use the rankings to choose a path to inspect, then move related components or adjust the channel and compare reports. The agent chooses component positions.
 
 ## Test a clocked circuit
 
