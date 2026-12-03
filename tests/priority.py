@@ -1,9 +1,9 @@
 """Regression for declarative construction, model diagnostics and startup firmware."""
 
 import argparse
+from itertools import product
 import json
 from pathlib import Path
-from itertools import product
 from shutil import copy2
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -129,6 +129,25 @@ def parallel_paths(root, run):
     rows.extend(' '.join(map(str, (*bits, *(1-bit for bit in bits)))) for bits in product((0, 1), repeat=8))
     (root/'parallel.txt').write_text('\n'.join(rows)+'\n', encoding='ascii')
     assert '256 test rows passed' in run('verify', 'parallel/main.dig', '--tests', 'parallel.txt')
+
+    # Swapping symbols of different heights around a port would move its native pin.
+    parts = {'A': {'type': 'In'}, 'B': {'type': 'In'}, 'C': {'type': 'In'},
+             'tall': {'type': 'And', 'attributes': {'Inputs': 4}}, 'Y': {'type': 'Out'},
+             'short': {'type': 'Not'}, 'Z': {'type': 'Out'}, 'W': {'type': 'Out'}}
+    nets = {'short_in': ['A.out', 'short.in'], 'direct': ['B.out', 'Y.in'],
+            'tall_in': ['C.out', *(f'tall.In_{i}' for i in range(1, 5))],
+            'short_out': ['short.out', 'Z.in'], 'tall_out': ['tall.out', 'W.in']}
+    sheet = {'components': parts, 'nets': nets}
+    port_positions = []
+    for name, inputs in [('normal', ('A', 'B', 'C')), ('reversed', ('C', 'B', 'A'))]:
+        sheet['components'] = {**{key: parts[key] for key in inputs},
+                               **{key: part for key, part in parts.items() if key not in inputs}}
+        write(root/'port.json', {'main': 'main.dig', 'sheets': {'main.dig': sheet}})
+        run('build', 'port.json', '--out', name)
+        tree = ET.parse(root/name/'main.dig')
+        port = tree.find("visualElements/visualElement[elementName='Out']/pos")
+        port_positions.append(port.attrib)
+    assert port_positions[0] == port_positions[1], port_positions
 
 
 def startup(root, run):

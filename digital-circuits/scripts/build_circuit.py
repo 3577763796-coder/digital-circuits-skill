@@ -152,6 +152,7 @@ def feedback_edge(parents, pending, layers, names):
 
 
 def align_columns(members, layers, parts, elements, groups, result, place_column):
+    ports = {i for i, part in enumerate(parts) if part['type'] in {'In', 'Out', 'Clock'}}
     neighbors = defaultdict(list)
     for group in groups:
         if len(group) != 2:
@@ -171,16 +172,22 @@ def align_columns(members, layers, parts, elements, groups, result, place_column
         for column in sweep:
             items = members[column]
             movable = [index for index, item in enumerate(items) if item in neighbors
-                       and 'at' not in parts[item] and parts[item]['type'] not in {'In', 'Out', 'Clock'}]
+                       and item not in ports and 'at' not in parts[item]]
             if len(movable) < 2:
                 continue
             current = [items[index] for index in movable]
             ordered = sorted(current, key=lambda item: median(result[peer][1] + delta
                                                                for peer, delta in neighbors[item]))
             if ordered != current:
+                port_positions = {item: result[item] for item in items if item in ports}
                 for index, item in zip(movable, ordered):
                     items[index] = item
                 place_column(column)
+                # Different symbol heights can move a port into a different native pin order.
+                if any(result[item] != position for item, position in port_positions.items()):
+                    for index, item in zip(movable, current):
+                        items[index] = item
+                    place_column(column)
 
 
 def layout(components, elements, groups):
