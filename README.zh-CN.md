@@ -6,6 +6,8 @@
 
 ## 能做什么
 
+从二进制真值表或状态转移表生成电路，自动找出可重放的行为差异，检查最终 SVG 并复用已通过的分图测试。见[示例与适用范围](digital-circuits/references/behavior.zh-CN.md)。
+
 - 读取 PPTX、DOCX 和 PDF 规格，保留幻灯片或页码，支持扫描 PDF 的 OCR。布线前对照规格接口、测试表头和现有端口。
 - 用 customasm 生成并检查 Intel HEX，注入指定的 Digital ROM，验证时钟边沿和有序写入事件。
 - 核对原模板的元件、属性、引脚和连线，并检查交付 ZIP 的名称和文件清单。
@@ -29,7 +31,7 @@ AI 根据任务决定模块划分和元件布局，脚本负责引脚读取、�
 使用 [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) 安装时，可以选择目标 Agent。
 
 ```sh
-npx skills add https://github.com/3577763796-coder/digital-circuits-skill/tree/main/digital-circuits
+npx skills add https://github.com/Realma0/digital-circuits-skill/tree/main/digital-circuits
 ```
 
 也可以手动把整个 [digital-circuits 文件夹](digital-circuits/) 复制到宿主识别的技能目录。

@@ -1,0 +1,101 @@
+// Check a native Digital SVG using Chromium's rendered geometry.
+const fs = require('node:fs');
+
+function inspectDrawing({ sheet, elements }) {
+    const svg = document.querySelector('svg');
+    const view = svg.viewBox.baseVal;
+    if (!view.width || !view.height) throw new Error('Expected a native SVG viewBox.');
+    const layer = svg.querySelector(':scope > g');
+    if (!layer) throw new Error('Expected the Digital drawing layer.');
+    const origin = svg.getScreenCTM().inverse();
+    const localMatrix = node => origin.multiply(node.getScreenCTM());
+    const point = (node, x, y) => new DOMPoint(x, y).matrixTransform(localMatrix(node));
+    function bounds(node) {
+        const {x, y, width, height} = node.getBBox();
+        const corners = [[x,y], [x+width,y], [x,y+height], [x+width,y+height]].map(p => point(node, ...p));
+        return [Math.min(...corners.map(p => p.x)), Math.min(...corners.map(p => p.y)),
+                Math.max(...corners.map(p => p.x)), Math.max(...corners.map(p => p.y))];
+    }
+    const pins = [];
+    elements.forEach((e, i) => {
+        for (const pin of e.pins) pins.push({owner: e.label || e.kind + '#' + i, pin: pin.name, pos: pin.pos});
+    });
+    function owner(node) {
+        const group = node.closest('g');
+        for (const dot of group.querySelectorAll('circle[r="2.0"]')) {
+            const p = point(dot, dot.cx.baseVal.value, dot.cy.baseVal.value);
+            const pin = pins.find(k => Math.hypot(k.pos[0]-p.x, k.pos[1]-p.y) < 0.5);
+            if (pin) return pin.owner;
+        }
+        return group.querySelector('text')?.textContent || 'symbol';
+    }
+    const issues = [];
+    const texts = [...layer.querySelectorAll('text')].filter(n => n.textContent.trim());
+    for (const node of texts) {
+        const [x1,y1,x2,y2] = bounds(node);
+        const label = node.textContent;
+        if (x1 < view.x-0.5 || y1 < view.y-0.5 || x2 > view.x+view.width+0.5 || y2 > view.y+view.height+0.5)
+            issues.push({kind: 'clipped-label', component: owner(node), label, at: [x1,y1], bounds: [x1,y1,x2,y2]});
+        for (const pin of pins) {
+            const [x,y] = pin.pos;
+            if (x > x1+1 && x < x2-1 && y > y1+1 && y < y2-1)
+                issues.push({kind: 'label-over-pin', component: owner(node), label, pin: pin.owner+'.'+pin.pin, at: [x,y]});
+        }
+    }
+    const bodies = [];
+    for (const shape of layer.querySelectorAll('g path, g circle, g rect, g polygon, g ellipse')) {
+        if (shape.parentElement === layer || shape.getAttribute('stroke') !== '#000000') continue;
+        if (shape.tagName === 'path' && !/[zZ]/.test(shape.getAttribute('d'))) continue;
+        const box = bounds(shape);
+        if (box[2]-box[0] < 10 || box[3]-box[1] < 10) continue;
+        bodies.push({shape, box, name: owner(shape), inverse: localMatrix(shape).inverse()});
+    }
+    const wires = [...layer.querySelectorAll(':scope > path')].filter(n => n.getAttribute('fill') === 'none');
+    for (const [wire, path] of wires.entries()) {
+        const box = bounds(path);
+        const possible = bodies.filter(b => box[0] < b.box[2] && box[2] > b.box[0] &&
+                                             box[1] < b.box[3] && box[3] > b.box[1]);
+        if (!possible.length) continue;
+        const seen = new Set();
+        for (let d = 0, length = path.getTotalLength(); d <= length; d += 2) {
+            const sample = path.getPointAtLength(d);
+            const p = point(path, sample.x, sample.y);
+            for (const body of possible) {
+                const [x1,y1,x2,y2] = body.box;
+                if (seen.has(body.name) || p.x < x1+2 || p.y < y1+2 || p.x > x2-2 || p.y > y2-2) continue;
+                if (!body.shape.isPointInFill(p.matrixTransform(body.inverse))) continue;
+                if (pins.some(k => k.owner === body.name && Math.hypot(k.pos[0]-p.x,k.pos[1]-p.y) <= 6)) continue;
+                seen.add(body.name);
+                issues.push({kind: 'wire-through-symbol', component: body.name, wire, at: [p.x,p.y]});
+            }
+        }
+    }
+    return {sheet, viewBox: [view.x,view.y,view.width,view.height], labels: texts.length, wires: wires.length,
+            checkedContours: bodies.length, issues};
+}
+
+async function main() {
+    const {chromium} = require('playwright');
+    const [drawing, metadata, output] = process.argv.slice(2);
+    const browser = await chromium.launch({headless: true, channel: process.env.DIGITAL_BROWSER_CHANNEL || undefined});
+    try {
+        const page = await browser.newPage({offline: true});
+        await page.route('**/*', route => route.abort());
+        // Only Digital's freshly exported drawing is passed here. Embed SVG as an image document without active content.
+        const svg = fs.readFileSync(drawing, 'utf8');
+        await page.evaluate(source => {
+            const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+            if (root.localName !== 'svg' || root.querySelector('script,foreignObject,image,use'))
+                throw new Error('Expected a self-contained native Digital drawing.');
+            document.body.replaceChildren(document.importNode(root, true));
+        }, svg);
+        await page.evaluate(() => document.fonts.ready);
+        const report = await page.evaluate(inspectDrawing, JSON.parse(fs.readFileSync(metadata, 'utf8')));
+        fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
+        console.log(report.sheet + ': ' + report.issues.length + ' SVG issue(s).');
+        if (report.issues.length) process.exitCode = 1;
+    } finally {
+        await browser.close();
+    }
+}
+main().catch(error => {console.error(error.message); process.exitCode = 1;});

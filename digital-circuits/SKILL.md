@@ -2,7 +2,7 @@
 name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 metadata:
-  version: "0.6.2"
+  version: "0.7.0"
 ---
 
 # Digital circuits
@@ -15,6 +15,8 @@ metadata:
 - Keep a pin-level plan with stable instance and signal names. Confirm actual pin names, directions, widths, and drivers. For tri-state or bidirectional buses, check which devices can drive each state.
 
 ## Generate or edit
+
+For a complete binary truth or state-transition table, use a sheet's `behavior` in `build`. Confirm the reset state and registered output timing. Use `compare` for exhaustive combinational or reset-bounded sequential comparisons, `verify --svg --svg-report` for rendered drawing checks, and `verify-suite --cache` for repeated sheet regressions. See [formats and limits](references/behavior.md) or [中文说明](references/behavior.zh-CN.md).
 
 For an integrated design with functional blocks, use the optional sheet `partition` in `build`. Follow the specification's boundaries first. Qualify repeated component IDs by block, and keep bidirectional or multiply driven buses within one sheet. Test each extracted interface independently and compare the same external stimuli on the flat and hierarchical versions. See [functional partitions, reference models and buses](references/advanced.md) or [中文说明](references/advanced.zh-CN.md).
 

@@ -6,6 +6,8 @@
 
 ## What it does
 
+Build circuits from binary truth tables and state machines, find replayable differences, check the rendered SVG and reuse passing per-sheet checks. See [examples and scope](digital-circuits/references/behavior.md).
+
 - Reads PPTX, DOCX and PDF specifications with page or slide context and optional PDF OCR. Compares expected ports and test headers with an existing circuit before routing.
 - Assembles customasm programs into checked Intel HEX, runs them in a named Digital ROM, and checks clock-phase assertions and ordered writes.
 - Checks starter components, attributes, pins and nets and validates exact submission ZIP filenames and contents.
@@ -29,7 +31,7 @@ To edit a wired project, select the nets to extend or reroute and let Digital co
 Use the [Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) and select your agent during installation.
 
 ```sh
-npx skills add https://github.com/3577763796-coder/digital-circuits-skill/tree/main/digital-circuits
+npx skills add https://github.com/Realma0/digital-circuits-skill/tree/main/digital-circuits
 ```
 
 For a manual install, copy the [digital-circuits folder](digital-circuits/) into a skills directory your agent reads.

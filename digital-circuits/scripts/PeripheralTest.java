@@ -1,6 +1,7 @@
 import de.neemann.digital.cli.CircuitLoader;
 import de.neemann.digital.FileLocator;
 import de.neemann.digital.core.Model;
+import de.neemann.digital.core.Node;
 import de.neemann.digital.core.ObservableValue;
 import de.neemann.digital.core.Signal;
 import de.neemann.digital.core.element.Keys;
@@ -259,7 +260,10 @@ public final class PeripheralTest {
         private final Map<String, ObservableValue> watched = new LinkedHashMap<>();
         private final Queue<JSONObject> samples = new ArrayDeque<>();
 
-        Trace(Model model, JSONArray names) {
+        private final boolean exact;
+
+        Trace(Model model, JSONArray names, boolean exact) {
+            this.exact = exact;
             if (names != null)
                 for (int i = 0; i < names.length(); i++) {
                     String name = names.getString(i);
@@ -271,8 +275,8 @@ public final class PeripheralTest {
             if (watched.isEmpty())
                 return;
             JSONObject values = new JSONObject();
-            watched.forEach((name, value) -> values.put(name, observed(value)));
-            if (samples.size() == 64)
+            watched.forEach((name, value) -> values.put(name, exact ? bitString(value) : observed(value)));
+            if (!exact && samples.size() == 64)
                 samples.remove();
             samples.add(new JSONObject().put("step", step).put("tick", tick).put("phase", phase).put("signals", values));
         }
@@ -447,7 +451,8 @@ public final class PeripheralTest {
         return checked;
     }
 
-    private static int runCase(String circuit, JSONObject spec, JSONObject scenario, JSONArray traces, Path programRoot) throws Exception {
+    private static int runCase(String circuit, JSONObject spec, JSONObject scenario, JSONArray traces, Path programRoot,
+                               boolean capture) throws Exception {
         fields(scenario, Set.of("name", "steps", "program", "events", "drivers"));
         String name = scenario.getString("name");
         JSONArray steps = scenario.getJSONArray("steps");
@@ -490,7 +495,7 @@ public final class PeripheralTest {
                     new ProgramMemoryLoader(image, attrs.get(Keys.BIG_ENDIAN_SETTING)).preInit(model);
                 }
             }
-            trace = new Trace(model, spec.optJSONArray("trace"));
+            trace = new Trace(model, spec.optJSONArray("trace"), capture);
             model.init(false);
             for (; index < steps.length(); index++) {
                 JSONObject step = steps.getJSONObject(index);
@@ -579,8 +584,10 @@ public final class PeripheralTest {
                 require(rule.samples > 0, "Driver rule '" + rule.name + "' had zero samples.");
                 checked++;
             }
-            require(checked > 0, "Expected at least one peripheral assertion.");
-            System.out.println(name + ": passed (" + checked + " checked values)");
+            if (!capture) {
+                require(checked > 0, "Expected at least one peripheral assertion.");
+                System.out.println(name + ": passed (" + checked + " checked values)");
+            }
             return checked;
         } catch (IllegalArgumentException | JSONException error) {
             String location = index < steps.length() ? "step " + (index + 1) : "end of case";
@@ -595,7 +602,120 @@ public final class PeripheralTest {
         }
     }
 
+    private static JSONArray capture(String file, JSONObject config, JSONObject scenario) throws Exception {
+        JSONArray traces = new JSONArray();
+        runCase(file, config, scenario, traces, Path.of(file).getParent(), true);
+        return traces.getJSONObject(0).getJSONArray("samples");
+    }
+
+    /** The native model already connects observers across flattened subcircuit ports. */
+    private static void requireAcyclic(String circuit) throws Exception {
+        CircuitLoader loader = new CircuitLoader(circuit);
+        Model model = new ModelCreator(loader.getCircuit(), loader.getLibrary()).createModel(false);
+        try {
+            Map<Node, List<Node>> edges = new LinkedHashMap<>();
+            Map<Node, Integer> degrees = new LinkedHashMap<>();
+            for (Node node : model.getNodes()) {
+                edges.put(node, new ArrayList<>());
+                degrees.put(node, 0);
+            }
+            for (Node source : model.getNodes())
+                for (ObservableValue value : source.getOutputs())
+                    if (value.getObservers() != null)
+                        for (var consumer : value.getObservers())
+                            if (degrees.containsKey(consumer)) {
+                                Node target = (Node) consumer;
+                                edges.get(source).add(target);
+                                degrees.put(target, degrees.get(target) + 1);
+                            }
+            Queue<Node> ready = new ArrayDeque<>();
+            degrees.forEach((node, degree) -> { if (degree == 0) ready.add(node); });
+            int visited = 0;
+            while (!ready.isEmpty()) {
+                Node node = ready.remove();
+                visited++;
+                for (Node target : edges.get(node))
+                    if (degrees.merge(target, -1, Integer::sum) == 0)
+                        ready.add(target);
+            }
+            require(visited == degrees.size(), circuit + ": combinational feedback requires sequential analysis.");
+        } finally {
+            model.close();
+        }
+    }
+
+    private static void compare(String reference, String candidate, JSONObject config, Path result) throws Exception {
+        int depth = config.getInt("depth"), width = config.getInt("width");
+        int count = 1 << (depth * width);
+        boolean sequential = config.has("clock");
+        if (!sequential) {
+            requireAcyclic(reference);
+            if (!reference.equals(candidate))
+                requireAcyclic(candidate);
+        }
+        JSONArray ports = config.getJSONArray("ports");
+        JSONObject scenario = new JSONObject().put("name", "Circuit comparison");
+        for (int sequence = 0; sequence < count; sequence++) {
+            JSONArray steps = new JSONArray();
+            for (int cycle = sequential ? -1 : 0; cycle < depth; cycle++) {
+                boolean reset = cycle < 0;
+                int vector = reset ? 0 : sequence >> ((depth - 1 - cycle) * width);
+                JSONObject inputs = new JSONObject();
+                for (int j = ports.length()-1; j >= 0; j--) {
+                    JSONObject port = ports.getJSONObject(j);
+                    int bits = port.getInt("bits");
+                    inputs.put(port.getString("name"), vector & ((1 << bits)-1));
+                    vector >>= bits;
+                }
+                if (sequential) {
+                    int active = config.getInt("active");
+                    inputs.put(config.getString("reset"), reset ? active : 1-active);
+                }
+                steps.put(new JSONObject().put("inputs", inputs).put("ticks", sequential ? 1 : 0));
+            }
+            scenario.put("steps", steps);
+            JSONArray left = capture(reference, config, scenario), right = capture(candidate, config, scenario);
+            require(left.length() == right.length(), "Inconsistent native sample counts.");
+            for (int i = 0; i < left.length(); i++) {
+                JSONObject sample = left.getJSONObject(i);
+                String phase = sample.getString("phase");
+                int step = sample.getInt("step");
+                if (sequential && (phase.equals("inputs") || (step == 1 && phase.equals("before"))))
+                    continue;
+                JSONObject expected = sample.getJSONObject("signals"), actual = right.getJSONObject(i).getJSONObject("signals");
+                for (String name : expected.keySet()) {
+                    if (expected.getString(name).equals(actual.getString(name)))
+                        continue;
+                    JSONArray prefix = new JSONArray();
+                    for (int s = 0; s < step; s++)
+                        prefix.put(steps.getJSONObject(s));
+                    JSONObject last = prefix.getJSONObject(step-1);
+                    JSONObject check = new JSONObject().put(name, new JSONObject().put("bits", expected.getString(name)));
+                    if (sequential)
+                        last.put("phases", new JSONObject().put(phase, check));
+                    else
+                        last.put("signals", check);
+                    scenario.put("steps", prefix);
+                    JSONObject replay = new JSONObject().put("cases", new JSONArray().put(scenario));
+                    if (sequential)
+                        replay.put("clock", config.getString("clock"));
+                    Files.writeString(result, replay.toString(2));
+                    System.out.println("Difference at " + (sequential ? "cycle " + (step-1) : "vector " + sequence)
+                            + " (" + phase + "), " + name + ": expected " + expected.getString(name)
+                            + ", observed " + actual.getString(name));
+                    return;
+                }
+            }
+        }
+        System.out.println("Compared " + count + (sequential ? " input sequences at depth " + depth : " input vectors")
+                + ", outputs " + config.getJSONArray("trace") + ".");
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("--compare")) {
+            compare(args[1], args[2], new JSONObject(Files.readString(Path.of(args[3]))), Path.of(args[4]));
+            return;
+        }
         JSONArray traces = new JSONArray();
         int status = 0;
         try {
@@ -606,7 +726,7 @@ public final class PeripheralTest {
             long checked = 0;
             Path root = args.length == 4 ? Path.of(args[3]).toRealPath() : Path.of(args[0]).toRealPath().getParent();
             for (int i = 0; i < cases.length(); i++)
-                checked += runCase(args[0], spec, cases.getJSONObject(i), traces, root);
+                checked += runCase(args[0], spec, cases.getJSONObject(i), traces, root, false);
             System.out.println("Peripheral scenarios passed: " + cases.length() + " cases, " + checked + " checked values.");
         } catch (IllegalArgumentException | JSONException error) {
             System.err.println(error.getMessage());

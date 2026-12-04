@@ -238,6 +238,55 @@ def catalog(args):
             print(output.read_text(encoding='utf-8'), end='')
 
 
+def compare(args):
+    from compare_circuits import COMBINATIONAL, SEQUENTIAL, config
+    from reference_model import save_replay
+
+    left, right = existing_file(args.circuit), existing_file(args.candidate)
+    request = config(left, right, args.clock, args.reset, args.reset_level, args.depth)
+    java = java_bin(args)
+    if java_major(java, args.timeout) < 11:
+        raise ValueError('Native comparison requires JDK 11 or later.')
+    for path in {left, right}:
+        snapshot = inspect_native(args, path, project=True)
+        allowed = COMBINATIONAL | (SEQUENTIAL if args.clock else set())
+        if snapshot['library_dependencies'] or snapshot['assets'] or snapshot['unresolved_assets']:
+            raise ValueError('Comparison supports self-contained local deterministic logic sheets.')
+        for sheet in [path, *(path.parent/key for key in snapshot['dependencies'])]:
+            types = {n.text for n in load_circuit(sheet).findall('./visualElements/visualElement/elementName')}
+            unknown = {kind for kind in types if kind not in allowed and not kind.lower().endswith('.dig')}
+            if unknown:
+                raise ValueError(f'{sheet.name}: components outside comparison scope: {sorted(unknown)}.')
+    with TemporaryDirectory(prefix='digital-compare-') as directory:
+        spec, replay = Path(directory)/'config.json', Path(directory)/'replay.json'
+        write_json(spec, request)
+        command(args, [java, '-Djava.awt.headless=true', '-Dfile.encoding=UTF-8', '-cp', str(existing_file(args.jar)),
+                       str(SCRIPTS/'PeripheralTest.java'), '--compare', str(left), str(right), str(spec), str(replay)],
+                left.parent, encoding='utf-8')
+        if replay.exists():
+            save_replay(right, document(replay), absolute_path(args.replay_out) if args.replay_out else None)
+            raise ValueError('Circuit comparison found a difference.')
+
+
+def verify_suite(args):
+    from verification_suite import run_suite, runtime_key
+    suite = existing_file(args.suite)
+    java, jar = Path(java_bin(args)), existing_file(args.jar)
+    if java_major(str(java), args.timeout) < 11:
+        raise ValueError('Verification suites require JDK 11 or later.')
+    cache = absolute_path(args.cache) if args.cache else None
+    def engine():
+        return runtime_key(SCRIPTS, java, jar, args.timeout)
+
+    def run(main, mode, test, snapshot):
+        options = parser().parse_args(['verify', str(main), '--preflight', '--local-project',
+                                      '--'+mode, str(test), '--jar', str(jar), '--java', str(java),
+                                      '--timeout', str(args.timeout)])
+        verify(options, current=snapshot)
+    run_suite(document(suite), suite, cache, args.full, engine,
+              lambda main: inspect_native(args, main, project=True), run)
+
+
 def preflight(args):
     model_tool(args, 'preflight', existing_file(args.circuit))
 
@@ -422,12 +471,15 @@ def pad_svg_labels(path):
     path.write_bytes(doc.toxml(encoding='utf-8'))
 
 
-def verify(args):
+def verify(args, current=None):
     from project_files import require_assets, snapshot_assets
     from test_tables import TABLE_SUFFIXES, run_table
 
     main = existing_file(args.circuit)
     tree = load_circuit(main)
+    if args.svg_report and (not args.svg or absolute_path(args.svg_report).suffix.lower() != '.json'
+                            or absolute_path(args.svg_report).exists()):
+        raise ValueError('--svg-report needs --svg and a new JSON report path.')
     scenario_count = sum(bool(s) for s in (args.peripherals, args.assembly, args.reference))
     if args.trace_out and not scenario_count:
         raise ValueError('--trace-out requires a scenario with trace signal names.')
@@ -437,7 +489,6 @@ def verify(args):
         raise ValueError('--replay-out requires --reference.')
     if args.strict and not args.plan:
         raise ValueError('--strict requires a wiring --plan.')
-    current = None
     if args.baseline:
         baseline = document(existing_file(args.baseline))
         try:
@@ -476,7 +527,7 @@ def verify(args):
         if external:
             tests.extend(['-tests', str(external)])
         output = command(args, tests, main.parent,
-                         allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals or args.preflight)
+                         allow_empty_tests=bool((args.cycles or structure or args.baseline or args.peripherals or args.preflight or args.svg_report)
                                                 and not external))
         count = len(re.findall(r'^.+: passed\s*$', output, re.MULTILINE))
     else:
@@ -510,6 +561,15 @@ def verify(args):
         command(args, [*java, 'svg', str(main), '-svg', str(svg)], main.parent)
         pad_svg_labels(svg)
         print(f'Schematic saved to {svg}')
+        if args.svg_report:
+            elements = (current or {}).get('elements')
+            if elements is None:
+                elements = inspect_native(args, main)['elements']
+            with TemporaryDirectory(prefix='digital-svg-') as directory:
+                metadata = Path(directory)/'metadata.json'
+                write_json(metadata, {'sheet': main.name, 'elements': elements})
+                command(args, ['node', str(SCRIPTS/'svg_review.cjs'), str(svg), str(metadata),
+                               str(absolute_path(args.svg_report))], main.parent, encoding='utf-8')
     if count:
         print(f'Digital validation passed ({count} test cases reported).')
     elif args.cycles:
@@ -652,7 +712,7 @@ def route(args):
 def parser():
     root = argparse.ArgumentParser(description=__doc__)
     operations = root.add_subparsers(dest='operation', required=True)
-    for task in (verify, inspect, package, preflight, catalog, build):
+    for task in (verify, inspect, package, preflight, catalog, build, compare):
         sub = operations.add_parser(task.__name__)
         if task is catalog:
             sub.add_argument('part', nargs='?', help='Exact Digital element type, or omit to list types')
@@ -669,6 +729,13 @@ def parser():
         sub.set_defaults(run=task)
         if task is build:
             sub.add_argument('--out', required=True, help='New directory for finished .dig sheets')
+        elif task is compare:
+            sub.add_argument('candidate', help='Circuit to compare to the first circuit')
+            sub.add_argument('--clock', help='Single clock for bounded sequential comparison')
+            sub.add_argument('--reset', help='Synchronous reset input pulsed for one initial cycle')
+            sub.add_argument('--reset-level', type=int, choices=(0, 1), default=1)
+            sub.add_argument('--depth', type=int, default=1)
+            sub.add_argument('--replay-out', help='New peripheral scenario file on the first difference')
         elif task is package:
             sub.add_argument('--out', required=True)
             sub.add_argument('--startup-test', help='Run peripheral scenarios on the clean extraction using its own firmware')
@@ -692,6 +759,15 @@ def parser():
             sub.add_argument('--preflight', action='store_true', help='Construct the native model even without tests (JDK 11+)')
             sub.add_argument('--tests', help='External Digital test circuit or literal test table (.txt, .tsv, .csv)')
             sub.add_argument('--svg')
+            sub.add_argument('--svg-report', help='Inspect the exported SVG in Playwright and write a new JSON report')
+    sub = operations.add_parser('verify-suite', help='Verify sheet-level cases with optional dependency-aware reuse')
+    sub.add_argument('suite')
+    sub.add_argument('--cache', help='Directory for local successful check records')
+    sub.add_argument('--full', action='store_true', help='Execute even previously successful checks')
+    sub.add_argument('--jar', required=True)
+    sub.add_argument('--java', default='java')
+    sub.add_argument('--timeout', default=30, type=float)
+    sub.set_defaults(run=verify_suite, nashorn=None)
     sub = operations.add_parser('read-spec', help='Extract specification text, formulas and tables')
     sub.add_argument('spec')
     sub.add_argument('--out', help='Write the extracted text as UTF-8')

@@ -66,7 +66,17 @@ def design(data):
         raise ValueError('Build spec needs a main filename and a sheets map.')
     if any(not SHEET.fullmatch(name) for name in sheets) or len({n.casefold() for n in sheets}) != len(sheets):
         raise ValueError('Use distinct .dig basenames for sheets.')
+    sheets = dict(sheets)
     for name, sheet in sheets.items():
+        if isinstance(sheet, dict) and 'behavior' in sheet:
+            from behavior import synthesize
+            if sheet.keys() - {'behavior', 'partition', 'symbol_width', 'allowed_types'}:
+                raise ValueError(f'{name}: behavior defines the components, nets and open pins.')
+            try:
+                generated = synthesize(sheet['behavior'])
+            except ValueError as error:
+                raise ValueError(f'{name}: {error}') from error
+            sheet = sheets[name] = {**generated, **{k: v for k, v in sheet.items() if k != 'behavior'}}
         required = {'components', 'nets'}
         if (not isinstance(sheet, dict) or not required <= sheet.keys()
                 or sheet.keys() - required - {'open', 'allowed_types', 'partition', 'symbol_width'}):

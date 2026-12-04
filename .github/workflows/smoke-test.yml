@@ -9,7 +9,7 @@ jobs:
   smoke:
     name: ${{ matrix.os }} / Java ${{ matrix.java }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +64,18 @@ jobs:
       - name: Verify functional partitions, reference replay and shared bus drivers
         if: matrix.java != '8'
         run: python tests/advanced.py --jar Digital.jar ${{ matrix.mcp && '--fifo' || '' }}
+      - uses: actions/setup-node@v4
+        if: matrix.mcp
+        with:
+          node-version: '22'
+      - name: Set up SVG geometry checks
+        if: matrix.mcp
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Verify behavioral synthesis, counterexamples, drawings and incremental checks
+        if: matrix.java == '21'
+        run: python tests/upgrades.py --jar Digital.jar ${{ matrix.mcp && '--visual' || '' }}
       - name: Verify assembly, starter protection, archive contracts and document OCR
         if: matrix.mcp
         shell: bash

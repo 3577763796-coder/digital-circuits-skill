@@ -104,7 +104,7 @@ async def mcp_smoke(folder, java, jar):
             await session.initialize()
             assert {tool.name for tool in (await session.list_tools()).tools} == {
                 'read_spec', 'check_interface', 'inspect', 'catalog', 'build', 'preflight', 'package', 'route',
-                'verify', 'template_check', 'check_submission'}
+                'verify', 'compare', 'verify_suite', 'template_check', 'check_submission'}
             (folder/'spec.md').write_text('Compute A AND B.', encoding='utf-8')
             (folder/'vectors.txt').write_text('A B Y\n0 1 0\n1 1 1\n', encoding='utf-8')
             (folder/'contract.json').write_text('{"required":["and_gate.dig","vectors.txt"]}', encoding='utf-8')

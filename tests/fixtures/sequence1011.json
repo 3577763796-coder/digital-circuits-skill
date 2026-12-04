@@ -1,0 +1,78 @@
+{
+  "main": "detector.dig",
+  "sheets": {
+    "detector.dig": {
+      "behavior": {
+        "kind": "fsm",
+        "inputs": [
+          "bit_in"
+        ],
+        "outputs": [
+          "match"
+        ],
+        "clock": "clk",
+        "states": [
+          "idle",
+          "one",
+          "ten",
+          "one_zero_one"
+        ],
+        "reset": {
+          "port": "rst",
+          "state": "idle",
+          "outputs": "0"
+        },
+        "rows": [
+          {
+            "state": "idle",
+            "when": "0",
+            "next": "idle",
+            "out": "0"
+          },
+          {
+            "state": "idle",
+            "when": "1",
+            "next": "one",
+            "out": "0"
+          },
+          {
+            "state": "one",
+            "when": "0",
+            "next": "ten",
+            "out": "0"
+          },
+          {
+            "state": "one",
+            "when": "1",
+            "next": "one",
+            "out": "0"
+          },
+          {
+            "state": "ten",
+            "when": "0",
+            "next": "idle",
+            "out": "0"
+          },
+          {
+            "state": "ten",
+            "when": "1",
+            "next": "one_zero_one",
+            "out": "0"
+          },
+          {
+            "state": "one_zero_one",
+            "when": "0",
+            "next": "ten",
+            "out": "0"
+          },
+          {
+            "state": "one_zero_one",
+            "when": "1",
+            "next": "one",
+            "out": "1"
+          }
+        ]
+      }
+    }
+  }
+}

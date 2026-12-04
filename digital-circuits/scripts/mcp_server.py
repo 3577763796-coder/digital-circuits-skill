@@ -62,6 +62,28 @@ def build_server(root, jar, java, nashorn, timeout, customasm=None):
         return run('build', [project_path(spec), '--out', project_path(output), *engine])
 
     @mcp.tool()
+    def compare(reference: str, candidate: str, clock: str | None = None, reset: str | None = None,
+                depth: int = 1, reset_level: int = 1, replay_out: str | None = None) -> dict[str, str]:
+        """Compare native circuits exhaustively over the requested binary inputs and clock depth."""
+        args = [project_path(reference), project_path(candidate), '--depth', str(depth), '--reset-level', str(reset_level)]
+        for flag, value in [('--clock', clock), ('--reset', reset)]:
+            if value is not None:
+                args.extend([flag, value])
+        if replay_out is not None:
+            args.extend(['--replay-out', project_path(replay_out)])
+        return run('compare', [*args, *engine])
+
+    @mcp.tool()
+    def verify_suite(suite: str, cache: str | None = None, full: bool = False) -> dict[str, str]:
+        """Run per-sheet vectors or cycles, optionally reusing verified dependency closures."""
+        args = [project_path(suite), '--java', java, '--jar', str(jar)]
+        if cache is not None:
+            args.extend(['--cache', project_path(cache)])
+        if full:
+            args.append('--full')
+        return run('verify-suite', args)
+
+    @mcp.tool()
     def preflight(circuit: str) -> dict[str, str]:
         """Build the native simulation model and check definite driver conflicts."""
         return run('preflight', [project_path(circuit), *engine])
@@ -154,12 +176,14 @@ def build_server(root, jar, java, nashorn, timeout, customasm=None):
                cycles: str | None = None, baseline: str | None = None,
                peripherals: str | None = None, preflight: bool = False,
                trace_out: str | None = None, assembly: str | None = None,
-               reference: str | None = None, replay_out: str | None = None) -> dict[str, str]:
+               reference: str | None = None, replay_out: str | None = None,
+               svg_report: str | None = None) -> dict[str, str]:
         """Run tests, processor or peripheral scenarios, and optional project structure checks."""
         args = [project_path(circuit), *engine]
         for flag, path in [('--plan', plan), ('--tests', tests), ('--svg', svg), ('--cycles', cycles),
                            ('--baseline', baseline), ('--peripherals', peripherals), ('--trace-out', trace_out),
-                           ('--assembly', assembly), ('--reference', reference), ('--replay-out', replay_out)]:
+                           ('--assembly', assembly), ('--reference', reference), ('--replay-out', replay_out),
+                           ('--svg-report', svg_report)]:
             if path is not None:
                 args.extend([flag, project_path(path)])
         if assembly is not None:
