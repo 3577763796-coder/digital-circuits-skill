@@ -44,7 +44,7 @@ Combinational comparison checks the flattened native model for feedback before e
 python scripts/digital_project.py verify main.dig --svg drawing.svg --svg-report drawing.json --jar Digital.jar
 ```
 
-This option uses Node, a resolvable `playwright` package and Chromium. Install with `npm install --no-save playwright` in a directory on the script's Node module search path, then `npx playwright install chromium`. Alternatively set `NODE_PATH` to a module directory. Select an installed Edge with `DIGITAL_BROWSER_CHANNEL=msedge`. The report identifies the exported sheet, components and SVG coordinates for clipped text, text bounds covering a pin and wires entering supported closed symbol outlines. Findings return nonzero and preserve the report. Open outlines, font differences and electrical connectivity require separate interpretation or native checks.
+This option uses Node, a resolvable `playwright` package and Chromium. Install with `npm install --no-save playwright` in a directory on the script's Node module search path, then `npx playwright install chromium`. Alternatively set `NODE_PATH` to a module directory. Select an installed Edge with `DIGITAL_BROWSER_CHANNEL=msedge`. The report locates clipped labels, labels covering pins, wires crossing text or closed symbol outlines, and distinct top-level ports rendered with identical text and subscript styling. Findings return nonzero and preserve the report. Use native verification for electrical connectivity.
 
 ## Reuse successful sheet tests
 

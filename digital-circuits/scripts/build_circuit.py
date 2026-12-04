@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
+from unicodedata import combining, east_asian_width
 from xml.etree import ElementTree as ET
 import re
 
@@ -278,8 +279,29 @@ def escape(record, pin):
     return min(distances, key=lambda side: (distances[side], side != preferred))
 
 
+def symbol_width(name, components):
+    def text_width(label):
+        return sum(19 if c in 'WMwm' or east_asian_width(c) in ('W', 'F') else
+                   14 if c.isupper() or c.isdigit() else 12
+                   for c in label if not combining(c))
+
+    sides = [max((text_width(p.get('attributes', {}).get('Label', instance))
+                  for instance, p in components.items() if p['type'] in kinds), default=0)
+             for kinds in ({'In', 'Clock'}, {'Out'})]
+    span = max(sum(sides) + 24, text_width(Path(name).stem) + 12)
+    return max(3, (span + GRID - 1) // GRID)
+
+
 def write_layouts(stage, sheets):
-    circuits = {name: circuit_tree(sheet['components'], sheet.get('symbol_width')) for name, sheet in sheets.items()}
+    child_types = {p['type'].casefold() for sheet in sheets.values() for p in sheet['components'].values()
+                   if p['type'].lower().endswith('.dig')}
+    circuits = {}
+    for name, sheet in sheets.items():
+        parts = sheet['components']
+        width = sheet.get('symbol_width')
+        if width is None and name.casefold() in child_types:
+            width = symbol_width(name, parts)
+        circuits[name] = circuit_tree(parts, width)
     for name, (tree, _, _) in circuits.items():
         tree.write(stage/name, encoding='utf-8', xml_declaration=True)
     return circuits

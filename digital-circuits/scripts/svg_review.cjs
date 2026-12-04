@@ -10,36 +10,66 @@ function inspectDrawing({ sheet, elements }) {
     const origin = svg.getScreenCTM().inverse();
     const localMatrix = node => origin.multiply(node.getScreenCTM());
     const point = (node, x, y) => new DOMPoint(x, y).matrixTransform(localMatrix(node));
-    function bounds(node) {
-        const {x, y, width, height} = node.getBBox();
+    function bounds(node, {x, y, width, height} = node.getBBox()) {
         const corners = [[x,y], [x+width,y], [x,y+height], [x+width,y+height]].map(p => point(node, ...p));
         return [Math.min(...corners.map(p => p.x)), Math.min(...corners.map(p => p.y)),
                 Math.max(...corners.map(p => p.x)), Math.max(...corners.map(p => p.y))];
     }
     const pins = [];
     elements.forEach((e, i) => {
-        for (const pin of e.pins) pins.push({owner: e.label || e.kind + '#' + i, pin: pin.name, pos: pin.pos});
+        for (const pin of e.pins) {
+            pins.push({owner: e.label || e.kind + '#' + i, kind: e.kind, pin: pin.name, pos: pin.pos});
+        }
     });
-    function owner(node) {
-        const group = node.closest('g');
+    function componentPin(group) {
         for (const dot of group.querySelectorAll('circle[r="2.0"]')) {
             const p = point(dot, dot.cx.baseVal.value, dot.cy.baseVal.value);
             const pin = pins.find(k => Math.hypot(k.pos[0]-p.x, k.pos[1]-p.y) < 0.5);
-            if (pin) return pin.owner;
+            if (pin) return pin;
         }
+    }
+    function owner(node) {
+        const group = node.closest('g');
+        const pin = componentPin(group);
+        if (pin) return pin.owner;
         return group.querySelector('text')?.textContent || 'symbol';
+    }
+    function intersects(a, b) {
+        return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    }
+    function inside(point, [left, top, right, bottom], margin) {
+        return point.x > left+margin && point.x < right-margin
+            && point.y > top+margin && point.y < bottom-margin;
     }
     const issues = [];
     const texts = [...layer.querySelectorAll('text')].filter(n => n.textContent.trim());
+    const portDisplays = new Map();
+    const labels = [];
     for (const node of texts) {
-        const [x1,y1,x2,y2] = bounds(node);
+        const box = bounds(node);
+        const [x1,y1,x2,y2] = box;
         const label = node.textContent;
+        const group = node.closest('g');
+        const pin = componentPin(group);
+        const component = pin?.owner || group.querySelector('text')?.textContent || 'symbol';
+        labels.push({node, label, component, box});
         if (x1 < view.x-0.5 || y1 < view.y-0.5 || x2 > view.x+view.width+0.5 || y2 > view.y+view.height+0.5)
-            issues.push({kind: 'clipped-label', component: owner(node), label, at: [x1,y1], bounds: [x1,y1,x2,y2]});
+            issues.push({kind: 'clipped-label', component, label, at: [x1,y1], bounds: box});
         for (const pin of pins) {
             const [x,y] = pin.pos;
             if (x > x1+1 && x < x2-1 && y > y1+1 && y < y2-1)
-                issues.push({kind: 'label-over-pin', component: owner(node), label, pin: pin.owner+'.'+pin.pin, at: [x,y]});
+                issues.push({kind: 'label-over-pin', component, label, pin: pin.owner+'.'+pin.pin, at: [x,y]});
+        }
+        if (['In', 'Out', 'Clock'].includes(pin?.kind) && group.querySelector('text') === node) {
+            // Digital emits the same styled spans for labels that collapse to the same text and subscripts.
+            const display = JSON.stringify([node.getAttribute('style'), node.innerHTML]);
+            const earlier = portDisplays.get(display);
+            if (earlier && earlier.component !== component) {
+                issues.push({kind: 'ambiguous-port-label', component, label,
+                             ports: [earlier.component, component], at: [x1,y1], otherAt: earlier.at});
+            } else if (!earlier) {
+                portDisplays.set(display, {component, at: [x1,y1]});
+            }
         }
     }
     const bodies = [];
@@ -53,20 +83,37 @@ function inspectDrawing({ sheet, elements }) {
     const wires = [...layer.querySelectorAll(':scope > path')].filter(n => n.getAttribute('fill') === 'none');
     for (const [wire, path] of wires.entries()) {
         const box = bounds(path);
-        const possible = bodies.filter(b => box[0] < b.box[2] && box[2] > b.box[0] &&
-                                             box[1] < b.box[3] && box[3] > b.box[1]);
-        if (!possible.length) continue;
+        const possible = bodies.filter(body => intersects(box, body.box));
+        const nearbyLabels = labels.filter(label => intersects(box, label.box));
+        if (!possible.length && !nearbyLabels.length) continue;
+        for (const label of nearbyLabels) {
+            // Limit intersection tests to character boxes. Space between words is often a routing gap.
+            label.characters ??= Array.from({length: label.node.getNumberOfChars()}, (_, index) =>
+                /\s/.test(label.label[index] || '') ? null : bounds(label.node, label.node.getExtentOfChar(index)))
+                .filter(Boolean);
+        }
         const seen = new Set();
+        const reportedLabels = new Set();
+        const lastContact = new Map();
         for (let d = 0, length = path.getTotalLength(); d <= length; d += 2) {
             const sample = path.getPointAtLength(d);
             const p = point(path, sample.x, sample.y);
             for (const body of possible) {
-                const [x1,y1,x2,y2] = body.box;
-                if (seen.has(body.name) || p.x < x1+2 || p.y < y1+2 || p.x > x2-2 || p.y > y2-2) continue;
+                if (seen.has(body.name) || !inside(p, body.box, 2)) continue;
                 if (!body.shape.isPointInFill(p.matrixTransform(body.inverse))) continue;
                 if (pins.some(k => k.owner === body.name && Math.hypot(k.pos[0]-p.x,k.pos[1]-p.y) <= 6)) continue;
                 seen.add(body.name);
                 issues.push({kind: 'wire-through-symbol', component: body.name, wire, at: [p.x,p.y]});
+            }
+            for (const label of nearbyLabels) {
+                if (reportedLabels.has(label) || !inside(p, label.box, 1)
+                    || !label.characters.some(box => inside(p, box, 1))) continue;
+                if (lastContact.get(label) === d-2) {
+                    reportedLabels.add(label);
+                    issues.push({kind: 'wire-through-label', component: label.component,
+                                 label: label.label, wire, at: [p.x,p.y]});
+                }
+                lastContact.set(label, d);
             }
         }
     }

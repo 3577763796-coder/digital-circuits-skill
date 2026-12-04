@@ -92,6 +92,7 @@ class Router:
         self.pins = {self.cell(pin['pos']) for item in records for pin in item['pins']}
         self.blocks = set()
         self.label_area = set()
+        self.child_captions = set()
         for record in records:
             x1, y1 = record['min']
             x2, y2 = record['max']
@@ -104,9 +105,17 @@ class Router:
                 # The native SVG junction dot and its outline extend six units.
                 # Prefer clearance but allow a route through a crowded label area.
                 margin = 6
+                axis = 0 if record.get('rotate', 0) % 2 else 1
+                custom = record.get('kind', '').lower().endswith('.dig')
+                body_start, body_end = record['min'][axis], record['max'][axis]
                 for x in range(-(-(left - margin) // grid), (right + margin) // grid + 1):
                     for y in range(-(-(top - margin) // grid), (bottom + margin) // grid + 1):
-                        self.label_area.add((x, y))
+                        cell = (x, y)
+                        self.label_area.add(cell)
+                        # Captions can extend across the adjacent routing channel. Pin leads
+                        # can travel parallel to a caption and turn after clearing its end.
+                        if custom and not body_start <= cell[axis] * grid <= body_end:
+                            self.child_captions.add(cell)
         for net, a, b in locked:
             self.lock_wire(net, a, b)
         for plan, record, pin, reference in terminals:
@@ -231,6 +240,8 @@ class Router:
                 new_cost = cost + 1 + penalty + 5 * (direction != heading)
                 if following in self.label_area:
                     new_cost += 20
+                if following in self.child_captions:
+                    new_cost += 100
                 if self.guides.channels:
                     new_cost += self.guides.cost(net, point, direction)
                 if new_cost < best.get(candidate, float('inf')):

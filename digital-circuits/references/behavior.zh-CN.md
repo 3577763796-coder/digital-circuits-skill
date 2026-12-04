@@ -44,7 +44,7 @@ python scripts/digital_project.py verify changed/main.dig --peripherals diff.jso
 python scripts/digital_project.py verify main.dig --svg drawing.svg --svg-report drawing.json --jar Digital.jar
 ```
 
-此选项需要 Node、可由 `require('playwright')` 加载的 Playwright 和 Chromium 浏览器。在脚本可解析的项目目录安装 `npm install --no-save playwright`，再运行 `npx playwright install chromium`。外部 Node 模块目录可用 `NODE_PATH` 指定。使用已安装的 Edge 时可设置 `DIGITAL_BROWSER_CHANNEL=msedge`。报告针对本次导出的单张图，按图名、元件和 SVG 坐标定位越界文字、覆盖引脚的文字框，以及进入已识别闭合元件轮廓的导线。检测到问题仍写报告并返回非零状态。开放轮廓、字体差异和电路的电气连接需结合原图及原生检查判断。
+此选项需要 Node、可由 `require('playwright')` 加载的 Playwright 和 Chromium 浏览器。在脚本可解析的项目目录安装 `npm install --no-save playwright`，再运行 `npx playwright install chromium`。外部 Node 模块目录可用 `NODE_PATH` 指定。使用已安装的 Edge 时可设置 `DIGITAL_BROWSER_CHANNEL=msedge`。报告按图名、元件和 SVG 坐标定位文字裁切、文字遮住引脚、导线穿过文字或闭合元件轮廓，以及不同顶层端口显示为相同文字和下标的问题。发现问题会写入报告并返回非零状态。电气连通性用 Digital 原生验证。
 
 ## 复用分图测试
 

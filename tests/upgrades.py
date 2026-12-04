@@ -28,6 +28,17 @@ def behavior(root, run):
         steps.append({'inputs': {'rst': reset, 'bit_in': bit}, 'ticks': 1, 'signals': {'match': int(seq.endswith('1011'))}})
     write(root/'independent.json', {'clock': 'clk', 'cases': [{'name': 'Overlaps and reset', 'steps': steps}]})
     run('verify', 'gold/detector.dig', '--peripherals', 'independent.json')
+    cycles = {'clock': 'clk', 'inputs': ['rst'], 'outputs': ['match'],
+              'cycles': [{'drive': {'rst': 1}, 'rising': {'match': 0}},
+                         {'drive': {'rst': 0}, 'rising': {'match': 0}}]}
+    write(root/'cycles.json', cycles)
+    run('verify', 'gold/detector.dig', '--cycles', 'cycles.json', error="missing top-level input(s): 'bit_in'")
+    cycles['inputs'].append('bit_in')
+    write(root/'cycles.json', cycles)
+    run('verify', 'gold/detector.dig', '--cycles', 'cycles.json', error="Missing: 'bit_in'")
+    cycles['cycles'][0]['drive']['bit_in'] = 0
+    write(root/'cycles.json', cycles)
+    assert '2 cycles' in run('verify', 'gold/detector.dig', '--cycles', 'cycles.json')
     table['rows'].append(dict(table['rows'][0], next='ten'))
     write(root/'conflict.json', design)
     run('build', 'conflict.json', '--out', 'invalid', error='Rows 1 and 9 overlap')
@@ -159,9 +170,72 @@ def visual(root, run, circuit='gold/detector.dig'):
     # Pass a real wire through the closed contour of the first native input symbol.
     path(f'M {x-45},{y} L {x-4},{y}')
     issues = review('damaged')
-    assert {i['kind'] for i in issues} == {'wire-through-symbol', 'clipped-label', 'label-over-pin'}, issues
+    assert {'wire-through-symbol', 'clipped-label', 'label-over-pin'} <= {i['kind'] for i in issues}, issues
     assert all(i['component'] and len(i['at']) == 2 for i in issues)
     print('Playwright located three injected visual faults and accepted an independent wire crossing.')
+
+
+def visual_labels(root, run):
+    def part(kind, x, y, label=None):
+        result = {'type': kind, 'at': [x, y]}
+        if label:
+            result['attributes'] = {'Label': label}
+        return result
+
+    long_name = 'emergency_stop_contact_confirmed'
+    main = {'components': {'A': part('In', 560, 220, long_name), 'B': part('In', 80, 400),
+                          'Y': part('Out', 800, 220), 'Z': part('Out', 500, 400)},
+            'nets': {'signal': ['A.out', 'Y.in'], 'other': ['B.out', 'Z.in']}}
+    write(root/'labels.json', {'main': 'labels.dig', 'sheets': {'labels.dig': main}})
+    run('build', 'labels.json', '--out', 'labels-project')
+    run('verify', 'labels-project/labels.dig', '--svg', 'readable.svg', '--svg-report', 'readable.json')
+
+    tree = ET.parse(root/'labels-project/labels.dig')
+    wires = tree.find('wires')
+    wires.clear()
+    for route in [[(560,220), (800,220)], [(80,400), (240,400), (240,220), (460,220), (460,400), (500,400)]]:
+        for start, end in zip(route, route[1:]):
+            wire = ET.SubElement(wires, 'wire')
+            for tag, (x, y) in [('p1', start), ('p2', end)]:
+                ET.SubElement(wire, tag, x=str(x), y=str(y))
+    tree.write(root/'covered.dig', encoding='utf-8')
+    run('verify', 'covered.dig', '--svg', 'covered.svg', '--svg-report', 'covered.json', error='SVG issue(s)')
+    covered, = json.loads((root/'covered.json').read_text())['issues']
+    assert covered['kind'] == 'wire-through-label' and covered['component'] == long_name, covered
+
+    tree = ET.parse(root/'labels-project/labels.dig')
+    inputs = tree.findall("./visualElements/visualElement[elementName='In']/elementAttributes/entry[string='Label']/string[2]")
+    ports = ['request_ack_fast', 'request_ackfast']
+    for node, value in zip(inputs, ports):
+        node.text = value
+    tree.write(root/'ambiguous.dig', encoding='utf-8')
+    run('verify', 'ambiguous.dig', '--svg', 'ambiguous.svg', '--svg-report', 'ambiguous.json', error='SVG issue(s)')
+    ambiguous, = json.loads((root/'ambiguous.json').read_text())['issues']
+    assert ambiguous['kind'] == 'ambiguous-port-label' and set(ambiguous['ports']) == set(ports), ambiguous
+    inputs[1].text = 'requestackfast'  # The same plain text has visibly different subscript styling.
+    tree.write(root/'distinguishable.dig', encoding='utf-8')
+    run('verify', 'distinguishable.dig', '--svg', 'distinguishable.svg', '--svg-report', 'distinguishable.json')
+    print('Native SVG reports wires crossing port text and distinguishes styled port labels.')
+
+
+def automatic_child_width(root, run, visual_checks):
+    child = {'behavior': {'kind': 'truth', 'inputs': ['a', 'b'], 'outputs': ['valid', 'conflict'], 'rows': [
+        {'when': pattern, 'out': value} for pattern, value in [('00', '00'), ('01', '10'), ('10', '10'), ('11', '11')]
+    ]}}
+    main = {'components': {'A': {'type': 'In'}, 'B': {'type': 'In'}, 'V': {'type': 'Out'}, 'C': {'type': 'Out'},
+                          'monitor': {'type': 'GrantStatus.dig',
+                                      'attributes': {'Label': 'Grant validity and conflict monitor'}}},
+            'nets': {'a': ['A.out', 'monitor.a'], 'b': ['B.out', 'monitor.b'],
+                     'v': ['monitor.valid', 'V.in'], 'c': ['monitor.conflict', 'C.in']}}
+    design = {'main': 'top.dig', 'sheets': {'top.dig': main, 'GrantStatus.dig': child}}
+    write(root/'width.json', design)
+    run('build', 'width.json', '--out', 'wide')
+    width = ET.parse(root/'wide'/'GrantStatus.dig').findtext("./attributes/entry[string='Width']/int")
+    assert int(width) >= 7, width
+    (root/'status.txt').write_text('A B V C\n0 0 0 0\n0 1 1 0\n1 0 1 0\n1 1 1 1\n')
+    run('verify', 'wide/top.dig', '--tests', 'status.txt')
+    if visual_checks:
+        run('verify', 'wide/top.dig', '--svg', 'wide.svg', '--svg-report', 'wide.json')
 
 
 if __name__ == '__main__':
@@ -177,4 +251,6 @@ if __name__ == '__main__':
         hierarchical_bus(root, run)
         if args.visual:
             visual(root, run)
+            visual_labels(root, run)
+        automatic_child_width(root, run, args.visual)
         reuse(root, run)

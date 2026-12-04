@@ -1,6 +1,6 @@
 """Compile single-clock assertions to a native Digital test and locate its first failing edge."""
 
-from test_tables import SIGNAL, first_mismatch, run_native, test_ports
+from test_tables import PORT_TYPES, SIGNAL, first_mismatch, run_native, test_ports
 
 
 PHASES = [('before', 0), ('rising', 1), ('falling', 0)]
@@ -43,6 +43,12 @@ def compile_rows(spec, circuit):
         widths[name] = matches[0][1]
     if widths[clock] != 1:
         raise ValueError(f'Clock {clock} must be one bit.')
+    missing = [name for name, matches in ports.items() if name not in columns
+               and any(PORT_TYPES[kind] == 'input' for kind, _ in matches)]
+    if missing:
+        raise ValueError('Cycle assertions are missing top-level input(s): '
+                         + ', '.join(repr(name) for name in missing)
+                         + '. Declare each data input and drive it on cycle 1.')
     if not isinstance(spec['cycles'], list) or not spec['cycles']:
         raise ValueError('Provide at least one clock cycle.')
     state = {}
@@ -51,8 +57,9 @@ def compile_rows(spec, circuit):
         if not isinstance(item, dict) or set(item) - {'drive', 'before', 'rising', 'falling'}:
             raise ValueError(f'Cycle {cycle}: unknown field or malformed cycle.')
         state.update(checked_values(item.get('drive', {}), inputs, widths, f'Cycle {cycle} drive'))
-        if set(state) != set(inputs):
-            raise ValueError('Set every data input on cycle 1. Later cycles hold omitted inputs.')
+        if missing := [name for name in inputs if name not in state]:
+            raise ValueError(f'Cycle {cycle}: set every data input on cycle 1. Missing: '
+                             + ', '.join(repr(name) for name in missing) + '.')
         if not any(item.get(phase) for phase, _ in PHASES):
             raise ValueError(f'Cycle {cycle}: supply at least one expected output.')
         for phase, level in PHASES:

@@ -6,7 +6,7 @@ In a normal build spec, add `"partition":{"groups":{"control":["decode","enable"
 
 The main sheet keeps its original external ports. Each cut net becomes a named child port with its native driver direction. Use identifier-like names for cut nets. Width comes from a connected top-level port or the sheet's `partition.widths`. Declare widths for internal cut nets. Keep a shared or bidirectional bus inside one block. Use unique child filenames and keep output directories separate when comparing builds. To build the original flat design, omit `partition`. Inspect the main SVG and run the same independently derived tests on both versions. Each generated child can be opened and tested on its own.
 
-Generated child symbols reserve room for labels on both sides before the native pin coordinates are read for routing. For manually defined sheets, `symbol_width` sets the native symbol width in 20-unit grid cells.
+Both declared and partition-generated child sheets reserve room for labels on both sides before the builder reads native pin coordinates. The router prefers to turn beyond the ends of long component captions. Set a sheet's `symbol_width` to choose an explicit width in 20-unit grid cells.
 
 ## Compare and replay
 

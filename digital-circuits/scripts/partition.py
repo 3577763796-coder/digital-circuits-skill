@@ -68,18 +68,6 @@ def boundary_width(net, endpoints, parts, widths):
     return candidates.pop()
 
 
-def symbol_width(group, child):
-    # Cut-net labels are ASCII identifiers. Reserve space on both sides of the native 20-unit grid.
-    def text_width(label):
-        return sum(19 if c in 'WMwm' else 14 if c.isupper() or c.isdigit() else 12 for c in label)
-
-    ports = child['components'].values()
-    sides = [max((text_width(p['attributes']['Label']) for p in ports if p['type'] == kind), default=0)
-             for kind in ('In', 'Out')]
-    span = max(sum(sides) + 24, text_width(group) + 12)
-    return max(3, (span + 19) // 20)
-
-
 def split(sheet_name, sheet, native, existing):
     options = sheet['partition']
     if not isinstance(options, dict) or options.keys() - {'groups', 'widths', 'auto'}:
@@ -144,6 +132,4 @@ def split(sheet_name, sheet, native, existing):
         name, _, _ = parse(endpoint)
         target = children[owner[name]] if name in owner else parent
         target.setdefault('open', []).append(endpoint)
-    for group, child in children.items():
-        child['symbol_width'] = symbol_width(group, child)
     return {**{g + '.dig': child for g, child in children.items()}, sheet_name: parent}

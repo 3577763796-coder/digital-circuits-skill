@@ -23,7 +23,7 @@ Read the rankings for endpoint zone count, crossings, and excess path length. `m
 
 ## Test a clocked circuit
 
-`verify main.dig --jar Digital.jar --cycles cycles.json` runs native Digital tests plus an independent sequence starting from a fresh simulation. `--expect-tests` counts the regular tests. The cycle count is reported separately. Each cycle drives inputs with the clock low, raises it, then lowers it again. Attach expectations to any of these three settled phases. Initialize all declared data inputs in the first cycle. Later omissions hold their values. At least one expectation per cycle is required.
+`verify main.dig --jar Digital.jar --cycles cycles.json` runs native Digital tests plus an independent sequence starting from a fresh simulation. `--expect-tests` counts the regular tests. The cycle count is reported separately. Each cycle drives inputs with the clock low, raises it, then lowers it again. Attach expectations to any of these three settled phases. List every top-level data input in `inputs` and set its value in the first cycle's `drive`, including inputs held constant for the whole test. Later omissions hold their values. At least one expectation per cycle is required.
 
 ```json
 {

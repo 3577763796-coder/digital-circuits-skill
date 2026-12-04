@@ -2,7 +2,7 @@
 name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 metadata:
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # Digital circuits
@@ -39,4 +39,4 @@ Use `verify --reference` to compare transaction results with an independent FIFO
 4. For processor and peripheral behavior, assert signals before and after clock edges and check the ordered address/data sequence of every write event. For a forbidden event, exercise the intended interval and check its reported sample count. Choose cases that exercise register aliasing, nested returns, flags or invalid writes when relevant. Use `verify --assembly` for assembly sources, or `verify --peripherals` for a finished image or hardware-only case. Use `--trace-out` to capture the latest samples.
 5. Run functional tests from a clean extraction of the delivery. `package` already reopens the project to check its references. Report the entry file and the tests actually run. See [packaging and peripheral scenarios](references/projects.md) or [中文说明](references/projects.zh-CN.md).
 
-For a complete project plan, use `verify --plan plan.json --strict`. Declare intentionally unused pins with `"net": null` from the design intent. Keep partial-plan checks for local edits. For single-clock state, supply independent expected values with `--cycles cycles.json`. Exercise consecutive transactions, a held or disabled write, address wrap, and reset during a write when the design has a reset. A test wrapper can expose internal states and peripheral handshakes as ports. See the [formats and examples](references/complex.md) or [中文示例](references/complex.zh-CN.md).
+For a complete project plan, use `verify --plan plan.json --strict`. Declare intentionally unused pins with `"net": null` from the design intent. Keep partial-plan checks for local edits. For single-clock state, supply independent expected values with `--cycles cycles.json` and initialize every top-level data input, including held inputs, on cycle 1. Exercise consecutive transactions, a held or disabled write, address wrap, and reset during a write when the design has a reset. A test wrapper can expose internal states and peripheral handshakes as ports. See the [formats and examples](references/complex.md) or [中文示例](references/complex.zh-CN.md).
