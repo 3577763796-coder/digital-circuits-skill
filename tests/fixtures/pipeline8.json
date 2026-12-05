@@ -1,0 +1,65 @@
+{
+  "main": "Pipeline.dig",
+  "sheets": {
+    "Pipeline.dig": {
+      "components": {
+        "clk": {"type": "In"},
+        "din": {"type": "In", "attributes": {"Bits": 8}},
+        "load": {"type": "In"},
+        "forward": {"type": "In"},
+        "first_oe": {"type": "In"},
+        "last_oe": {"type": "In"},
+        "first_q": {"type": "Out", "attributes": {"Bits": 8}},
+        "last_q": {"type": "Out", "attributes": {"Bits": 8}},
+        "bus": {"type": "Out", "attributes": {"Bits": 8}},
+        "first": {"type": "Stage.dig"},
+        "last": {"type": "Stage.dig"},
+        "readout": {"type": "Readout.dig"}
+      },
+      "nets": {
+        "clock": ["clk.out", "first.C", "last.C"],
+        "input": ["din.out", "first.D"],
+        "capture": ["load.out", "first.E"],
+        "advance": ["forward.out", "last.E"],
+        "first_word": ["first.Q", "first_q.in", "last.D", "readout.A"],
+        "last_word": ["last.Q", "last_q.in", "readout.B"],
+        "read_bus": ["readout.Y", "bus.in"],
+        "select_first": ["first_oe.out", "readout.EA"],
+        "select_last": ["last_oe.out", "readout.EB"]
+      }
+    },
+    "Stage.dig": {
+      "components": {
+        "C": {"type": "In"},
+        "D": {"type": "In", "attributes": {"Bits": 8}},
+        "E": {"type": "In"},
+        "Q": {"type": "Out", "attributes": {"Bits": 8}},
+        "storage": {"type": "Register", "attributes": {"Bits": 8}}
+      },
+      "nets": {
+        "clock": ["C.out", "storage.C"],
+        "data": ["D.out", "storage.D"],
+        "enable": ["E.out", "storage.en"],
+        "q": ["storage.Q", "Q.in"]
+      }
+    },
+    "Readout.dig": {
+      "components": {
+        "A": {"type": "In", "attributes": {"Bits": 8}},
+        "B": {"type": "In", "attributes": {"Bits": 8}},
+        "EA": {"type": "In"},
+        "EB": {"type": "In"},
+        "Y": {"type": "Out", "attributes": {"Bits": 8}},
+        "left": {"type": "Driver", "attributes": {"Bits": 8}},
+        "right": {"type": "Driver", "attributes": {"Bits": 8}}
+      },
+      "nets": {
+        "left_data": ["A.out", "left.in"],
+        "right_data": ["B.out", "right.in"],
+        "left_on": ["EA.out", "left.sel"],
+        "right_on": ["EB.out", "right.sel"],
+        "bus": ["left.out", "right.out", "Y.in"]
+      }
+    }
+  }
+}

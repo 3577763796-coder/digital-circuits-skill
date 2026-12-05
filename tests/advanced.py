@@ -4,6 +4,7 @@ import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
+from random import Random
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
@@ -146,6 +147,50 @@ def buses(root, run):
     print('Verified all-Z, mixed high-Z/data, masked expectations and equal-data driver overlap.')
 
 
+def pipeline(root, run):
+    fixture = Path(__file__).resolve().parent/'fixtures'/'pipeline8.json'
+    run('build', str(fixture), '--out', 'pipeline')
+    verify = ('verify', 'pipeline/Pipeline.dig', '--peripherals', 'pipeline.json')
+    rng = Random(72519)
+    cycles = [(0x81, 1, 0, 1), (0x42, 1, 1, 2), (0x24, 0, 1, 0), (0x18, 0, 0, 2)]
+    cycles.extend((rng.randrange(256), rng.randrange(2), rng.randrange(2), rng.randrange(3)) for _ in range(92))
+    first = last = 0
+    steps, transfers = [], []
+    for data, load, forward, owner in cycles:
+        before = {'first_q': first, 'last_q': last, 'bus': ('z', first, last)[owner]}
+        if forward:
+            transfers.append({'last_q': first})
+        first, last = data if load else first, first if forward else last
+        after = {'first_q': first, 'last_q': last, 'bus': ('z', first, last)[owner]}
+        steps.append({'inputs': {'din': data, 'load': load, 'forward': forward,
+                                 'first_oe': int(owner == 1), 'last_oe': int(owner == 2)}, 'ticks': 1,
+                      'phases': {'before': before, 'rising': after, 'falling': after}})
+
+    transfer = {'name': 'advance', 'phase': 'rising', 'when': {'forward': 1}, 'expect': transfers}
+    forbidden = {'name': 'simultaneous reads', 'when': {'first_oe': 1, 'last_oe': 1}, 'expect': []}
+    case = {'name': 'Two-stage pipeline', 'steps': steps, 'events': [transfer, forbidden],
+            'drivers': [{'name': 'read bus', 'enables': {'first_oe': 1, 'last_oe': 1}}]}
+    write(root/'pipeline.json', {'clock': 'clk', 'cases': [case]})
+    assert '96 samples, 47 matches' in run(*verify)
+
+    # Keep a passing assertion so a skipped event rule would produce a false pass.
+    released = {'name': 'Released bus', 'steps': [{'inputs': steps[2]['inputs'], 'ticks': 1, 'signals': {'bus': 'z'}}]}
+    bad_rules = [
+        ({'events': [dict(forbidden, when={'forward': 2})]}, "exceeds its 1-bit width"),
+        ({'events': [dict(forbidden, when={'bus': 'invalid'})]}, 'unsigned JSON integer'),
+        ({'events': [dict(forbidden, when={'first_oe': 1, 'last_oe': {'bits': '??'}})]}, "Signal 'last_oe'"),
+        ({'events': {'forbidden': forbidden}}, 'JSONArray'),
+        ({'events': [dict(forbidden, phase=None)]}, 'phase'),
+        ({'program': 'image.hex'}, 'JSONObject'),
+    ]
+    for change, message in bad_rules:
+        write(root/'pipeline.json', {'clock': 'clk', 'cases': [dict(released, **change)]})
+        run(*verify, error=message)
+    write(root/'pipeline.json', {'clock': 'clk', 'cases': [released], 'trace': 'bus'})
+    run(*verify, error='JSONArray')
+    print('Two-stage pipeline passed 96 cycles. Invalid predicates and malformed scenario sections were rejected.')
+
+
 def fifo_hardware(root, run):
     fixture = Path(__file__).resolve().parent/'fixtures'/'fifo4.json'
     run('build', str(fixture), '--out', 'fifo-project')
@@ -196,5 +241,6 @@ if __name__ == '__main__':
         automatic_groups()
         datapath(root, run)
         buses(root, run)
+        pipeline(root, run)
         if args.fifo:
             fifo_hardware(root, run)

@@ -30,6 +30,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /** Runs declarative peripheral scenarios against a fresh Digital model for each case. */
@@ -218,7 +219,7 @@ public final class PeripheralTest {
         return matches.get(0);
     }
 
-    private static boolean matches(ObservableValue signal, Object expected, String label) {
+    private static BooleanSupplier signalCheck(ObservableValue signal, Object expected, String label) {
         long mask = -1L >>> (64 - signal.getBits());
         if (expected instanceof JSONObject) {
             JSONObject pattern = (JSONObject) expected;
@@ -226,16 +227,21 @@ public final class PeripheralTest {
             String bits = pattern.getString("bits");
             require(bits.length() == signal.getBits() && bits.matches("[01zZ?]+") && !bits.matches("[?]+"),
                     "Signal '" + label + "' needs " + signal.getBits() + " MSB-first bits (0, 1, z or ?).");
-            for (int i = 0; i < bits.length(); i++) {
-                char want = Character.toLowerCase(bits.charAt(i));
-                if (want != '?' && want != bitAt(signal, bits.length() - 1 - i))
-                    return false;
-            }
-            return true;
+            return () -> {
+                for (int i = 0; i < bits.length(); i++) {
+                    char want = Character.toLowerCase(bits.charAt(i));
+                    if (want != '?' && want != bitAt(signal, bits.length() - 1 - i))
+                        return false;
+                }
+                return true;
+            };
         }
         if (expected instanceof String && ((String) expected).equalsIgnoreCase("z"))
-            return signal.getHighZ() == mask;
-        return signal.getHighZ() == 0 && word(expected, "Signal '" + label + "'") == signal.getValue();
+            return () -> signal.getHighZ() == mask;
+        long value = word(expected, "Signal '" + label + "'");
+        require((value & ~mask) == 0, "Signal '" + label + "' expected " + expected
+                + " exceeds its " + signal.getBits() + "-bit width.");
+        return () -> signal.getHighZ() == 0 && value == signal.getValue();
     }
 
     private static char bitAt(ObservableValue signal, int index) {
@@ -338,7 +344,7 @@ public final class PeripheralTest {
         for (String label : new java.util.TreeSet<>(expectedValues.keySet())) {
             ObservableValue value = signal(model, label);
             Object expected = expectedValues.get(label);
-            if (!matches(value, expected, label))
+            if (!signalCheck(value, expected, label).getAsBoolean())
                 throw new IllegalArgumentException(location + ": signal '" + label + "' expected " + expected
                         + ", observed " + (expected instanceof JSONObject ? bitString(value) : observed(value)) + ".");
         }
@@ -349,25 +355,28 @@ public final class PeripheralTest {
         private final String name;
         private final String phase;
         private final JSONObject when;
+        private final List<BooleanSupplier> trigger = new ArrayList<>();
         private final JSONArray expected;
         private long samples;
         private int seen;
 
-        Events(JSONObject rule) {
+        Events(Model model, JSONObject rule) {
             fields(rule, Set.of("name", "phase", "when", "expect"));
             name = rule.getString("name");
-            phase = rule.optString("phase", "before");
+            phase = rule.has("phase") ? rule.getString("phase") : "before";
             when = rule.getJSONObject("when");
             expected = rule.getJSONArray("expect");
             require(PHASES.contains(phase) && when.length() > 0, "Invalid event phase or empty trigger for '" + name + "'.");
+            for (String label : new java.util.TreeSet<>(when.keySet()))
+                trigger.add(signalCheck(signal(model, label), when.get(label), label));
         }
 
         int sample(Model model, String phaseNow, long tick) {
             if (!phase.equals(phaseNow))
                 return 0;
             samples++;
-            for (String label : when.keySet())
-                if (!matches(signal(model, label), when.get(label), label))
+            for (BooleanSupplier condition : trigger)
+                if (!condition.getAsBoolean())
                     return 0;
             String location = "Tick " + tick + " " + phase + ", event '" + name + "' #" + (seen + 1);
             if (seen == expected.length()) {
@@ -463,7 +472,7 @@ public final class PeripheralTest {
         Model model = null;
         try {
             CircuitLoader loader = new CircuitLoader(circuit);
-            JSONObject program = scenario.optJSONObject("program");
+            JSONObject program = scenario.has("program") ? scenario.getJSONObject("program") : null;
             VisualElement rom = prepareRom(loader, program);
             ModelCreator creator = new ModelCreator(loader.getCircuit(), loader.getLibrary());
             model = creator.createModel(false);
@@ -481,10 +490,11 @@ public final class PeripheralTest {
                 for (int i = 0; i < checks.length(); i++)
                     drivers.add(new DriverRule(model, checks.getJSONObject(i)));
             }
-            JSONArray rules = scenario.optJSONArray("events");
-            if (rules != null)
+            if (scenario.has("events")) {
+                JSONArray rules = scenario.getJSONArray("events");
                 for (int i = 0; i < rules.length(); i++)
-                    events.add(new Events(rules.getJSONObject(i)));
+                    events.add(new Events(model, rules.getJSONObject(i)));
+            }
             if (program != null)
                 loadProgram(programRoot, program, creator, model, rom);
             else {
@@ -495,7 +505,7 @@ public final class PeripheralTest {
                     new ProgramMemoryLoader(image, attrs.get(Keys.BIG_ENDIAN_SETTING)).preInit(model);
                 }
             }
-            trace = new Trace(model, spec.optJSONArray("trace"), capture);
+            trace = new Trace(model, spec.has("trace") ? spec.getJSONArray("trace") : null, capture);
             model.init(false);
             for (; index < steps.length(); index++) {
                 JSONObject step = steps.getJSONObject(index);
@@ -524,11 +534,13 @@ public final class PeripheralTest {
                 ObservableValue stop = null;
                 String stopName = "";
                 Object stopValue = null;
+                BooleanSupplier stopReached = null;
                 if (until != null) {
                     fields(until, Set.of("signal", "value"));
                     stopName = until.getString("signal");
                     stop = signal(model, stopName);
                     stopValue = until.get("value");
+                    stopReached = signalCheck(stop, stopValue, stopName);
                 }
                 if (ticks > 0 && clock == null) {
                     clock = clock(model, spec.has("clock") ? spec.getString("clock") : null);
@@ -539,7 +551,7 @@ public final class PeripheralTest {
                 for (DriverRule rule : drivers)
                     rule.sample("inputs", elapsedTicks);
                 long startTick = elapsedTicks;
-                for (int i = 0; i < ticks && (stop == null || !matches(stop, stopValue, stopName)); i++) {
+                for (int i = 0; i < ticks && (stopReached == null || !stopReached.getAsBoolean()); i++) {
                     elapsedTicks++;
                     trace.sample(index + 1, elapsedTicks, "before");
                     checked += checkPhase(model, phases, events, drivers, "before", elapsedTicks);
@@ -553,8 +565,8 @@ public final class PeripheralTest {
                     checked += checkPhase(model, phases, events, drivers, "falling", elapsedTicks);
                 }
                 require(phases.length() == 0 || elapsedTicks > startTick, "The stop condition skipped all phase assertions.");
-                if (stop != null) {
-                    require(matches(stop, stopValue, stopName),
+                if (stopReached != null) {
+                    require(stopReached.getAsBoolean(),
                             "Tick " + elapsedTicks + ": timed out waiting for '" + stopName + "' = " + stopValue
                             + ", observed " + observed(stop) + ".");
                     checked++;

@@ -2,7 +2,7 @@
 name: digital-circuits
 description: Build, edit, route, or verify hneemann/Digital logic simulator projects. Use for .dig files, circuit specifications, hierarchical subcircuits, editable ordinary wiring, and headless Digital simulation. 用于 Digital 电路设计、普通导线布线和命令行验收。
 metadata:
-  version: "0.7.1"
+  version: "0.7.2"
 ---
 
 # Digital circuits

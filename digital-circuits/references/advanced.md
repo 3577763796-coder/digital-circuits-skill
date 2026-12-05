@@ -37,6 +37,8 @@ For a CPU or another protocol, have an independent software model emit ordered J
 
 Each stream checks order and count at its own trigger, so idle cycles may vary. Use one combined stream if the relative order between event types matters. Record files are relative to the reference spec directory. The replay embeds the records. MCP `verify` takes `reference` and optional `replay_out`.
 
+In a peripheral scenario, an event with `"expect":[]` checks that its trigger never fires. Run at least one tick at the selected phase. Each signal named in `when` must exist, and each value must fit its signal width. Use `"z"` for an entirely released bus or a `bits` pattern for individual bits.
+
 ## Check shared buses
 
 In a peripheral or assembly scenario, use `"signals":{"bus":{"bits":"zzzz1010"}}` in a step. Patterns run MSB first, have exactly the signal width, and accept `0`, `1`, `z` and `?` (ignore this bit). Add `"drivers":[{"name":"data bus","enables":{"oe_a":1,"oe_b_n":0}}]` to the case. Levels specify active high or active low. The rule checks inputs after settling and every sampled clock phase. To select phases, add `"phases":["before","rising"]` to the rule. A high-impedance enable, overlapping active enables or zero samples fails. Use the actual enable signals that control the physical bus drivers.
