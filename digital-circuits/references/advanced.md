@@ -37,7 +37,7 @@ For a CPU or another protocol, have an independent software model emit ordered J
 
 Each stream checks order and count at its own trigger, so idle cycles may vary. Use one combined stream if the relative order between event types matters. Record files are relative to the reference spec directory. The replay embeds the records. MCP `verify` takes `reference` and optional `replay_out`.
 
-In a peripheral scenario, an event with `"expect":[]` checks that its trigger never fires. Run at least one tick at the selected phase. Each signal named in `when` must exist, and each value must fit its signal width. Use `"z"` for an entirely released bus or a `bits` pattern for individual bits.
+To check that a trigger never fires, use `"expected":[]` in a transaction reference stream or `"expect":[]` in a peripheral event. An external records file can also contain `[]`. Run at least one tick at the selected phase. Each signal named in `when` must exist, and each value must fit its signal width. Use `"z"` for an entirely released bus or a `bits` pattern for individual bits.
 
 ## Check shared buses
 

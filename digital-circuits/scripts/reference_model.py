@@ -77,8 +77,8 @@ def compile_reference(source):
             records = stream['expected']
             if isinstance(records, str):
                 records = json.loads(scoped_path(source.parent, records).read_text(encoding='utf-8-sig'))
-            if not isinstance(records, list) or not records or not all(isinstance(row, dict) and row for row in records):
-                raise ValueError('A reference stream needs nonempty ordered signal records.')
+            if not isinstance(records, list) or not all(isinstance(row, dict) and row for row in records):
+                raise ValueError('Use an array of nonempty signal records, or [] to expect no transactions.')
             events.append({'name': stream['name'], 'phase': stream['phase'], 'when': stream['when'], 'expect': records})
         case = {'name': spec.get('name', 'Transaction reference'), 'steps': spec['steps'], 'events': events}
     else:

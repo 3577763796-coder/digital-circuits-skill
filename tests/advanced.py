@@ -188,6 +188,23 @@ def pipeline(root, run):
         run(*verify, error=message)
     write(root/'pipeline.json', {'clock': 'clk', 'cases': [released], 'trace': 'bus'})
     run(*verify, error='JSONArray')
+    # Negative transaction streams must still sample the requested phase and detect the first match.
+    stream = {'name': 'no reads', 'phase': 'rising', 'when': {'first_oe': 1}, 'expected': []}
+    idle = {'model': 'transactions', 'clock': 'clk', 'streams': [stream],
+            'steps': [{'inputs': {'first_oe': 0}, 'ticks': 1}]}
+    reference = ('verify', 'pipeline/Pipeline.dig', '--reference', 'idle.json')
+    write(root/'idle.json', idle)
+    assert '1 samples, 0 matches' in run(*reference, '--replay-out', 'idle-replay.json')
+    write(root/'empty-records.json', [])
+    stream['expected'] = 'empty-records.json'
+    idle['steps'][0]['inputs']['first_oe'] = 1
+    write(root/'idle.json', idle)
+    fault = "Tick 1 rising, event 'no reads' #1: unexpected extra event"
+    run(*reference, '--replay-out', 'idle-fault.json', error=fault)
+    run('verify', 'pipeline/Pipeline.dig', '--peripherals', 'idle-fault.json', error=fault)
+    idle['steps'][0]['ticks'] = 0
+    write(root/'idle.json', idle)
+    run(*reference, error='0 samples')
     print('Two-stage pipeline passed 96 cycles. Invalid predicates and malformed scenario sections were rejected.')
 
 
