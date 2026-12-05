@@ -121,6 +121,13 @@ def reuse(root, run):
     cold = run(*suite)
     warm = run(*suite)
     assert 'ran 4, reused 0' in cold and 'ran 0, reused 4' in warm, (cold, warm)
+    vectors = base/'left.txt'
+    saved = vectors.read_bytes()
+    vectors.unlink()
+    missing = run(*suite, error='Missing suite input:')
+    assert 'ran 1, reused 3, failed 1' in missing and 'left.txt' in missing
+    vectors.write_bytes(saved)
+    assert 'ran 0, reused 4' in run(*suite)
     (base/'left.txt').write_text('A Y\n1 1\n0 0\n')
     assert 'ran 1, reused 3' in run(*suite)
     truth['rows'].reverse()

@@ -127,8 +127,9 @@ def run_suite(spec, suite, cache, full, engine, inspect, verify):
     for job, mode, main, test in jobs:
         label = job['sheet'] + ' / ' + job[mode]
         try:
+            missing = next((path for path in (main, test) if not path.is_file()), None)
             record = cache/(signature([str(suite), job])+'.pass.json') if cache else None
-            previous = cached_record(record) if not full else {}
+            previous = cached_record(record) if missing is None and not full else {}
             if previous and main.name in previous['files'] and previous.get('key') and previous['key'] == fingerprint(
                     main, test, previous['files'], engine, job):
                 reused += 1
@@ -136,6 +137,8 @@ def run_suite(spec, suite, cache, full, engine, inspect, verify):
                 continue
             ran += 1
             print(f'RUN {label}', flush=True)
+            if missing is not None:
+                raise ValueError(f'Missing suite input: {missing}')
             files = None
             if cache:
                 before = digest(main)

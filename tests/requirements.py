@@ -112,6 +112,15 @@ def smoke(root, jar, java):
     (root/'bad.tsv').write_text(table.replace('z 9 0 1 0', '0 9 0 1 0').replace(' ', '\t'), encoding='utf-8')
     run('verify', 'main.dig', '--tests', 'bad.tsv', errors=('bad.tsv:3: status-out expected 0, observed Z',))
 
+    # Fixed-width decimal exports can contain both octal-looking digits and 8 or 9.
+    fixed = ['Z 000012 0 1 0', 'Z 000012 1 1 0', '12 000008 0 1 1', '000008 8 1 1 1']
+    for suffix, sep in [('txt', ' '), ('tsv', '\t'), ('csv', ',')]:
+        path = root/('fixed.' + suffix)
+        path.write_text('\n'.join(sep.join(row.split()) for row in [header, *fixed]), encoding='utf-8')
+        run('verify', 'main.dig', '--tests', path.name)
+    (root/'wrong.txt').write_text('\n'.join([header, *fixed[:2], '10 0 0 1 1']), encoding='utf-8')
+    run('verify', 'main.dig', '--tests', 'wrong.txt', errors=('wrong.txt:4: status-out expected 10, observed',))
+
     cycles = {'clock': 'clk', 'inputs': ['data-in', 'write', 'enable'], 'outputs': ['status-out'],
               'cycles': [{'drive': {'data-in': 9, 'write': 1, 'enable': 0}, 'rising': {'status-out': 'z'}},
                          {'drive': {'write': 0, 'enable': 1}, 'before': {'status-out': 9}}]}

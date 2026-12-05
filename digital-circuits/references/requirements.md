@@ -46,6 +46,6 @@ data-in enabled data-out
 0b1011 1 11
 ```
 
-Use unsigned decimal, hexadecimal or binary values, `Z` for high impedance, and `X` to skip an output assertion. A single-bit input can use Digital's `C` pulse token. Explicit clock levels are run in source order as part of one test case. A mismatch reports the original file line, signal, expectation and observed value. Digital reports numeric observations in hexadecimal.
+Use unsigned integers. Unprefixed values are decimal even with leading zeros (`000012` means 12). Use `0x` for hexadecimal and `0b` for binary. Use `Z` for high impedance and `X` to skip an output assertion. A single-bit input can use Digital's `C` pulse token. Explicit clock levels are run in source order as part of one test case. A mismatch reports the original file line, signal, expectation and observed value. Digital reports numeric observations in hexadecimal.
 
 Use a native test `.dig` with `--tests` for advanced Digital test language features such as expressions, loops or ROM programs. Use `--cycles` with JSON when phase-specific assertions are convenient. Its output values support integers and `"z"`. An imported table counts as one test case for `--expect-tests`. The command reports the number of vector rows separately.

@@ -81,8 +81,8 @@ def compile_table(path, circuit):
                 base = 0 if token.startswith(('0x', '0b')) else 10
                 integer = int(value, base)
                 if integer.bit_length() <= bits:
-                    # Native decimal parsing does not have to guess a base for leading zeros.
-                    row.append(value if base else str(integer))
+                    # Digital treats a leading zero as octal. Pass the unsigned value we checked.
+                    row.append(str(integer))
                     continue
             elif token == 'z' or (token == 'x' and kind == 'Out') or (token == 'c' and kind != 'Out' and bits == 1):
                 row.append(token.upper())
